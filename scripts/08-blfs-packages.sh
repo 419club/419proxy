@@ -95,6 +95,15 @@ build_nfs_utils() {
 
     # Enable NFSv4 to match kernel config (NFS_V4=y)
     # We only need the NFS client tools, not the server
+    # Patch out hard devmapper/keyutils error checks (not needed for NFS client)
+    # Also disable blkmapd (pNFS block device mapper - server-only feature needing LVM2)
+    sed -i '/as_fn_error.*devmapper/s/as_fn_error[^;]*/: # patched out/' configure
+    sed -i '/as_fn_error.*keyutils/s/as_fn_error[^;]*/: # patched out/' configure
+    sed -i '/Cannot find devmapper/s/as_fn_error[^;]*/: # patched out/' configure
+    # Remove blkmapd from build (needs libdevmapper.h from LVM2)
+    sed -i '/blkmapd/d' utils/Makefile.in
+
+    # Dependencies: libtirpc, libevent, sqlite3, rpcgen (from host)
     run_cmd "Configuring nfs-utils" ./configure \
         --prefix=/usr              \
         --sysconfdir=/etc          \
@@ -103,7 +112,11 @@ build_nfs_utils() {
         --disable-gss              \
         --without-tcp-wrappers     \
         --disable-nfsdcld          \
-        --disable-nfsdcltrack
+        --disable-nfsdcltrack      \
+        --disable-nfsrahead        \
+        --disable-ldap             \
+        --disable-caps             \
+        --with-rpcgen=/usr/bin/rpcgen
 
     run_cmd "Compiling nfs-utils" pmake
     run_cmd "Installing nfs-utils" make install
@@ -224,15 +237,12 @@ build_acme_sh() {
     # Install acme.sh to /etc/acme.sh (matches admin panel ACME_HOME)
     mkdir -p /etc/acme.sh/certs
 
-    # acme.sh is a shell script - install directly without the interactive installer
-    ./acme.sh --install \
-        --home /etc/acme.sh \
-        --config-home /etc/acme.sh \
-        --cert-home /etc/acme.sh/certs \
-        --no-cron \
-        --no-profile
-
-    # Ensure the binary is executable
+    # Manual install - the --install command requires curl/wget for a pre-check
+    # but acme.sh is just a shell script, so copy it directly
+    cp acme.sh /etc/acme.sh/acme.sh
+    cp -r deploy /etc/acme.sh/ 2>/dev/null || true
+    cp -r dnsapi /etc/acme.sh/ 2>/dev/null || true
+    cp -r notify /etc/acme.sh/ 2>/dev/null || true
     chmod 755 /etc/acme.sh/acme.sh
 
     log_info "acme.sh installed to /etc/acme.sh"
@@ -257,10 +267,65 @@ build_busybox() {
 
     make defconfig
     sed -i 's/# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config
+    # Disable tc (traffic control) - needs kernel headers not available in LFS chroot
+    sed -i 's/CONFIG_TC=y/# CONFIG_TC is not set/' .config
     run_cmd "Compiling Busybox (static)" make -j"$(nproc)"
     install -m755 busybox /usr/bin/busybox-static
 
     log_info "Installed /usr/bin/busybox-static"
+
+    cd "$LFS_SRC"
+    cleanup_pkg "$pkg_dir"
+}
+
+# ─── 10. dosfstools-4.2 (mkfs.fat - needed by grub-mkrescue for UEFI ISO, x86_64 only) ───
+build_dosfstools() {
+    if [ "$(uname -m)" != "x86_64" ]; then
+        log_step "dosfstools - SKIPPED (x86_64 only)"
+        return 0
+    fi
+
+    local pkg_dir
+
+    cd "$LFS_SRC"
+    pkg_dir=$(extract_tarball dosfstools-4.2.tar.gz)
+    cd "$pkg_dir"
+    log_step "Building dosfstools-4.2"
+
+    run_cmd "Configuring dosfstools" ./configure \
+        --prefix=/usr          \
+        --enable-compat-symlinks \
+        --mandir=/usr/share/man \
+        --docdir=/usr/share/doc/dosfstools-4.2
+
+    run_cmd "Compiling dosfstools" pmake
+    run_cmd "Installing dosfstools" make install
+
+    cd "$LFS_SRC"
+    cleanup_pkg "$pkg_dir"
+}
+
+# ─── 11. mtools-4.0.44 (MS-DOS disk tools - needed by grub-mkrescue for EFI partition, x86_64 only) ───
+build_mtools() {
+    if [ "$(uname -m)" != "x86_64" ]; then
+        log_step "mtools - SKIPPED (x86_64 only)"
+        return 0
+    fi
+
+    local pkg_dir
+
+    cd "$LFS_SRC"
+    pkg_dir=$(extract_tarball mtools-4.0.44.tar.bz2)
+    cd "$pkg_dir"
+    log_step "Building mtools-4.0.44"
+
+    run_cmd "Configuring mtools" ./configure \
+        --prefix=/usr          \
+        --sysconfdir=/etc      \
+        --without-x
+
+    run_cmd "Compiling mtools" pmake
+    run_cmd "Installing mtools" make install
 
     cd "$LFS_SRC"
     cleanup_pkg "$pkg_dir"
@@ -276,5 +341,7 @@ checkpoint_run "08" "dropbear"   build_dropbear
 checkpoint_run "08" "nginx"      build_nginx
 checkpoint_run "08" "acme-sh"    build_acme_sh
 checkpoint_run "08" "busybox"    build_busybox
+checkpoint_run "08" "dosfstools" build_dosfstools
+checkpoint_run "08" "mtools"     build_mtools
 
 log_success "Phase 8 complete: All BLFS packages installed"

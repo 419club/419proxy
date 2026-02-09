@@ -78,6 +78,8 @@ if [ "$LFS_ARCH" = "aarch64" ]; then
 else
     # x86_64: need GRUB ISO tools
     check_tool "xorriso"    xorriso
+    check_tool "mkfs.fat"   mkfs.fat
+    check_tool "mtools"     mcopy
 
     # Check for grub-mkrescue (may be grub2-mkrescue on some distros)
     if command -v grub-mkrescue >/dev/null 2>&1; then
@@ -87,6 +89,13 @@ else
     else
         log_error "MISSING: grub-mkrescue or grub2-mkrescue"
         ERRORS=$((ERRORS + 1))
+    fi
+
+    # Check for UEFI GRUB modules (grub-efi-amd64-bin on Debian)
+    if [ -d "/usr/lib/grub/x86_64-efi" ]; then
+        log_success "GRUB UEFI modules: /usr/lib/grub/x86_64-efi"
+    else
+        log_warn "GRUB UEFI modules not found - install grub-efi-amd64-bin for UEFI boot support"
     fi
 fi
 

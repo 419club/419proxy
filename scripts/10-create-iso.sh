@@ -91,6 +91,22 @@ remove_build_artifacts() {
     # Remove include headers (not needed at runtime)
     rm -rf "$LFS/usr/include"
 
+    # Remove GCC compiler backends (cc1/cc1plus/lto1 ~970MB unstripped)
+    # Keep libgcc_s.so and libstdc++.so runtime libraries
+    rm -rf "$LFS/usr/libexec/gcc"
+    rm -rf "$LFS/usr/lib/gcc"
+    for bin in gcc g++ cpp gcov gcov-dump gcov-tool c++ x86_64-pc-linux-gnu-gcc \
+               x86_64-pc-linux-gnu-g++ x86_64-pc-linux-gnu-c++; do
+        rm -f "$LFS/usr/bin/$bin" 2>/dev/null || true
+    done
+
+    # Remove binutils build tools (not needed on appliance)
+    for bin in as ld ld.bfd ld.gold ar ranlib nm objdump objcopy readelf \
+               size strings addr2line elfedit gprof; do
+        rm -f "$LFS/usr/bin/$bin" 2>/dev/null || true
+    done
+    rm -rf "$LFS/usr/x86_64-pc-linux-gnu" 2>/dev/null || true
+
     # Remove locales except C and en_US
     if [ -d "$LFS/usr/share/locale" ]; then
         find "$LFS/usr/share/locale" -mindepth 1 -maxdepth 1 \
@@ -154,14 +170,31 @@ prepare_iso_layout() {
 build_iso() {
     log_step "Building hybrid BIOS+UEFI ISO with grub-mkrescue..."
 
-    # Determine which grub command is available
-    GRUB_MKRESCUE=""
+    # grub-mkrescue uses the HOST's grub-mkimage + xorriso + module directories.
+    # For hybrid BIOS+UEFI, the host needs both i386-pc and x86_64-efi modules.
+    # On Debian: grub-pc-bin (BIOS) and grub-efi-amd64-bin (UEFI).
+    # dosfstools and mtools must also be on the host for the EFI partition.
+
+    # Check host has required GRUB modules
+    if [ -d "/usr/lib/grub/i386-pc" ]; then
+        log_info "Found host BIOS modules: /usr/lib/grub/i386-pc"
+    else
+        log_warn "Host BIOS modules not found - install grub-pc-bin"
+    fi
+    if [ -d "/usr/lib/grub/x86_64-efi" ]; then
+        log_info "Found host UEFI modules: /usr/lib/grub/x86_64-efi"
+    else
+        log_warn "Host UEFI modules not found - install grub-efi-amd64-bin for UEFI boot"
+    fi
+
+    # Determine which grub-mkrescue to use
+    local GRUB_MKRESCUE=""
     if command -v grub-mkrescue >/dev/null 2>&1; then
         GRUB_MKRESCUE="grub-mkrescue"
     elif command -v grub2-mkrescue >/dev/null 2>&1; then
         GRUB_MKRESCUE="grub2-mkrescue"
     else
-        die "grub-mkrescue not found"
+        die "grub-mkrescue not found on host (install grub-common)"
     fi
 
     log_info "Using: $GRUB_MKRESCUE"
@@ -171,7 +204,7 @@ build_iso() {
         "$ISO_WORK" \
         -- \
         -volid "419PROXY" \
-        2>&1 | tail -5
+        2>&1 | tail -10
 
     log_success "ISO created: $ISO_FILE"
 }
@@ -199,8 +232,11 @@ report() {
     log_success "ISO size:  $iso_size"
     log_success "Checksums: $OUTPUT_DIR/sha256sums.txt"
     echo ""
-    log_info "Test with QEMU:"
+    log_info "Test with QEMU (BIOS):"
     log_info "  qemu-system-x86_64 -cdrom $ISO_FILE -m 2048 -boot d"
+    echo ""
+    log_info "Test with QEMU (UEFI - requires OVMF):"
+    log_info "  qemu-system-x86_64 -cdrom $ISO_FILE -m 2048 -boot d -bios /usr/share/OVMF/OVMF_CODE.fd"
     echo ""
     log_info "Write to USB:"
     log_info "  dd if=$ISO_FILE of=/dev/sdX bs=4M status=progress"

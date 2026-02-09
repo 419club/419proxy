@@ -1532,7 +1532,7 @@ build_grub() {
         return 0
     fi
 
-    log_step "8.64 GRUB-2.12"
+    log_step "8.64 GRUB-2.12 (BIOS + UEFI)"
     cd "$LFS_SRC"
     local dir
     dir=$(extract_tarball grub-2.12.tar.xz)
@@ -1543,8 +1543,11 @@ build_grub() {
     # Create missing extra_deps.lst (not shipped in GRUB 2.12 tarball)
     touch grub-core/extra_deps.lst
 
+    # ── Build 1: i386-pc (BIOS) ──
     ./configure --prefix=/usr          \
         --sysconfdir=/etc              \
+        --target=i386                  \
+        --with-platform=pc             \
         --disable-efiemu               \
         --disable-werror
     make
@@ -1552,8 +1555,23 @@ build_grub() {
 
     mv -v /etc/bash_completion.d/grub /usr/share/bash-completion/completions 2>/dev/null || true
 
+    # ── Build 2: x86_64-efi (UEFI) ──
+    # Clean previous build and reconfigure for EFI target
+    make clean
+    touch grub-core/extra_deps.lst
+
+    ./configure --prefix=/usr          \
+        --sysconfdir=/etc              \
+        --target=x86_64                \
+        --with-platform=efi            \
+        --disable-efiemu               \
+        --disable-werror
+    make
+    # Install only the EFI modules (grub binaries already installed from BIOS build)
+    make install
+
     cd "$LFS_SRC" && rm -rf "$dir"
-    log_success "GRUB complete"
+    log_success "GRUB complete (BIOS + UEFI)"
 }
 
 # ============================================================================

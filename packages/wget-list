@@ -301,3 +301,9 @@ https://github.com/acmesh-official/acme.sh/archive/3.0.7/acme.sh-3.0.7.tar.gz
 
 # busybox-1.36.1 (static build for ARM64 initramfs)
 https://busybox.net/downloads/busybox-1.36.1.tar.bz2
+
+# dosfstools-4.2 (mkfs.fat/fsck.fat - needed by grub-mkrescue for UEFI ISO)
+https://github.com/dosfstools/dosfstools/releases/download/v4.2/dosfstools-4.2.tar.gz
+
+# mtools-4.0.44 (MS-DOS disk tools - needed by grub-mkrescue for EFI partition)
+https://ftp.gnu.org/gnu/mtools/mtools-4.0.44.tar.bz2
