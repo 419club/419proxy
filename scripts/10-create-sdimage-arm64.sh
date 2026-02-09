@@ -68,6 +68,22 @@ remove_build_artifacts() {
         -not -name "libpthread.a" -not -name "libdl.a" -delete 2>/dev/null || true
     find "$LFS/usr/lib" -name "*.la" -delete 2>/dev/null || true
     rm -rf "$LFS/usr/include"
+
+    # Remove GCC compiler backends (cc1/cc1plus/lto1 ~970MB unstripped)
+    # Keep libgcc_s.so and libstdc++.so runtime libraries
+    rm -rf "$LFS/usr/libexec/gcc"
+    rm -rf "$LFS/usr/lib/gcc"
+    for bin in gcc g++ cpp gcov gcov-dump gcov-tool c++ aarch64-lfs-linux-gnu-gcc \
+               aarch64-lfs-linux-gnu-g++ aarch64-lfs-linux-gnu-c++; do
+        rm -f "$LFS/usr/bin/$bin" 2>/dev/null || true
+    done
+
+    # Remove binutils build tools (not needed on appliance)
+    for bin in as ld ld.bfd ld.gold ar ranlib nm objdump objcopy readelf \
+               size strings addr2line elfedit gprof; do
+        rm -f "$LFS/usr/bin/$bin" 2>/dev/null || true
+    done
+    rm -rf "$LFS/usr/aarch64-lfs-linux-gnu" 2>/dev/null || true
     if [ -d "$LFS/usr/share/locale" ]; then
         find "$LFS/usr/share/locale" -mindepth 1 -maxdepth 1 \
             -not -name "C" -not -name "en_US" -not -name "en_US.UTF-8" \
