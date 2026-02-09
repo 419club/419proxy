@@ -84,7 +84,8 @@ The system is **stateless**. All writable state lives on a tmpfs overlay. On reb
 
 An x86_64 Linux build host with:
 - GCC, G++, Binutils, Bison, Gawk, M4, Make, Patch, Perl, Python3, Texinfo
-- xorriso, squashfs-tools, grub-mkrescue
+- xorriso, squashfs-tools, grub-mkrescue, dosfstools, mtools
+- grub-efi-amd64-bin (for UEFI boot support)
 - ~15 GB free disk space
 - Root access
 - Patience (the full build takes several hours -- time enough to read the Book of the SubGenius)
@@ -133,7 +134,7 @@ Burn the ISO to a USB stick or mount it as a CD-ROM in your hypervisor. Boot fro
 
 ## Configuration
 
-419Proxy pulls its configuration from a network source at every boot. The default is NFS, but the admin panel supports NFS, HTTPS, S3, SMB, and rsync.
+419Proxy pulls its configuration from a network source at every boot. The default is NFS, but the admin panel also supports HTTPS and S3 backends (SMB and rsync are planned).
 
 ### NFS Setup (Default)
 
@@ -192,7 +193,7 @@ The admin panel lets you:
 - Edit nginx configuration files directly
 - Upload and manage SSL certificates
 - Issue Let's Encrypt certs via ACME/Cloudflare DNS
-- Switch config sources (NFS, S3, HTTPS, SMB, rsync)
+- Switch config sources (NFS, HTTPS, S3)
 - View logs, manage services, reboot
 
 An auth token is generated on each boot and printed to the console log. Check `dmesg` or `/var/log/419proxy-admin.log` for the token.
@@ -211,9 +212,9 @@ An auth token is generated on each boot and printed to the console log. Check `d
 | 5 | `05-chroot-setup.sh` | Prepare and enter chroot environment |
 | 6 | `06-base-system.sh` | Build all ~75 LFS base packages (longest phase) |
 | 7 | `07-kernel.sh` | Compile hardened Linux kernel |
-| 8 | `08-blfs-packages.sh` | Build nginx, dropbear, iptables, nfs-utils |
-| 9 | `09-system-config.sh` | System hardening, init scripts, NFS boot setup |
-| 10 | `10-create-iso.sh` | Create squashfs, build bootable ISO with GRUB |
+| 8 | `08-blfs-packages.sh` | Build nginx, dropbear, iptables, nfs-utils, acme.sh, dosfstools, mtools |
+| 9 | `09-system-config.sh` | System hardening, init scripts, config source + logging setup |
+| 10 | `10-create-iso.sh` | Create squashfs, build hybrid BIOS+UEFI ISO with GRUB |
 
 Phases 0-5 and 10 run on the host. Phases 6-9 run inside chroot.
 
@@ -302,18 +303,22 @@ The Pi build uses the RPi firmware bootloader instead of GRUB, and produces a co
   config/
     kernel.config               # Hardened kernel configuration (x86_64)
     grub-iso.cfg                # GRUB boot menu
-    nfs-boot.conf               # Default NFS server/path
+    config-source.conf          # Config source definition (NFS/HTTPS/S3)
+    nfs-boot.conf               # Legacy NFS server/path (fallback)
+    logging.conf                # Log mode: file, syslog, or off
     iptables-rules.sh           # Firewall rules
     sysctl-hardening.conf       # Runtime kernel hardening
     nginx/
       nginx.conf                # Default nginx config (fallback)
+      logging.conf              # Nginx logging include (generated at boot)
       proxy-template.conf       # Example proxy block template
     init/
-      rc.sysinit                # Boot init script
+      rc.sysinit                # Boot init script (multi-protocol config pull)
       rc.nginx                  # Nginx service control
       rc.dropbear               # Dropbear SSH service control
       rc.iptables               # Firewall service control
       rc.admin                  # Admin panel service control
+      rc.acme-renew             # ACME cert auto-renewal daemon
       rc.shutdown               # Clean shutdown
   nfs-share/                    # Example NFS share structure
     nginx/
@@ -351,7 +356,7 @@ Change the version in `packages/wget-list`, update the checksum in `packages/md5
 
 **Q: Can I run this in a VM?**
 
-Yes. VMware, VirtualBox, QEMU/KVM, UTM, Proxmox, whatever. Use BIOS boot mode (not UEFI) unless you enjoy debugging EFI. The ISO is a hybrid image that works as both a CD-ROM and a USB stick.
+Yes. VMware, VirtualBox, QEMU/KVM, UTM, Proxmox, whatever. The ISO is a hybrid BIOS+UEFI image that works as both a CD-ROM and a USB stick in either boot mode.
 
 **Q: What is the default root password?**
 
