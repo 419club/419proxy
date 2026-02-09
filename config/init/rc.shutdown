@@ -1,0 +1,37 @@
+#!/bin/bash
+# rc.shutdown - Clean shutdown script
+# Called during system halt/reboot
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+echo "System shutting down..."
+
+# Stop services in reverse order
+echo "Stopping nginx..."
+[ -f /run/nginx.pid ] && kill -QUIT "$(cat /run/nginx.pid)" 2>/dev/null
+
+echo "Stopping dropbear..."
+[ -f /run/dropbear.pid ] && kill "$(cat /run/dropbear.pid)" 2>/dev/null
+
+echo "Flushing firewall..."
+iptables -F 2>/dev/null
+iptables -X 2>/dev/null
+
+# Kill remaining processes
+echo "Sending SIGTERM to remaining processes..."
+killall5 -15 2>/dev/null
+sleep 2
+
+echo "Sending SIGKILL to remaining processes..."
+killall5 -9 2>/dev/null
+
+# Sync filesystems
+echo "Syncing..."
+sync
+
+# Unmount filesystems
+echo "Unmounting filesystems..."
+umount -a -r 2>/dev/null
+
+echo "Shutdown complete."

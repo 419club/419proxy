@@ -1,0 +1,77 @@
+#!/bin/bash
+# rc.nginx - Nginx service control script
+# Usage: rc.nginx {start|stop|restart|reload|status|configtest}
+
+NAME="nginx"
+DAEMON="/usr/sbin/nginx"
+PIDFILE="/run/nginx.pid"
+
+case "$1" in
+    start)
+        echo "Starting $NAME..."
+        if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+            echo "$NAME is already running (PID $(cat "$PIDFILE"))"
+            exit 0
+        fi
+        # Test config first
+        if ! $DAEMON -t 2>/dev/null; then
+            echo "ERROR: $NAME configuration test failed"
+            exit 1
+        fi
+        $DAEMON
+        echo "$NAME started"
+        ;;
+
+    stop)
+        echo "Stopping $NAME..."
+        if [ -f "$PIDFILE" ]; then
+            kill -QUIT "$(cat "$PIDFILE")" 2>/dev/null
+            rm -f "$PIDFILE"
+            echo "$NAME stopped"
+        else
+            echo "$NAME is not running"
+        fi
+        ;;
+
+    restart)
+        $0 stop
+        sleep 1
+        $0 start
+        ;;
+
+    reload)
+        echo "Reloading $NAME configuration..."
+        if [ -f "$PIDFILE" ]; then
+            # Test config before reloading
+            if ! $DAEMON -t 2>/dev/null; then
+                echo "ERROR: configuration test failed, not reloading"
+                exit 1
+            fi
+            kill -HUP "$(cat "$PIDFILE")"
+            echo "$NAME reloaded"
+        else
+            echo "$NAME is not running, starting..."
+            $0 start
+        fi
+        ;;
+
+    status)
+        if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+            echo "$NAME is running (PID $(cat "$PIDFILE"))"
+        else
+            echo "$NAME is not running"
+            exit 1
+        fi
+        ;;
+
+    configtest)
+        $DAEMON -t
+        ;;
+
+    *)
+        echo "Usage: $0 {start|stop|restart|reload|status|configtest}"
+        exit 1
+        ;;
+esac
+
+exit 0

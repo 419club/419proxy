@@ -1,0 +1,303 @@
+# LFS 12.2 Hardened Nginx Proxy - Package Download List
+# =====================================================
+# Generated for LFS 12.2 base system + BLFS extras for hardened nginx proxy appliance
+#
+# Usage: wget --input-file=wget-list --continue --directory-prefix=sources
+#
+
+# =============================================================================
+# LFS 12.2 Base System Packages
+# =============================================================================
+
+# acl-2.3.2
+https://download.savannah.gnu.org/releases/acl/acl-2.3.2.tar.xz
+
+# attr-2.5.2
+https://download.savannah.gnu.org/releases/attr/attr-2.5.2.tar.gz
+
+# autoconf-2.72
+https://ftpmirror.gnu.org/autoconf/autoconf-2.72.tar.xz
+
+# automake-1.17
+https://ftpmirror.gnu.org/automake/automake-1.17.tar.xz
+
+# bash-5.2.32
+https://ftpmirror.gnu.org/bash/bash-5.2.32.tar.gz
+
+# bc-6.7.6
+https://github.com/gavinhoward/bc/releases/download/6.7.6/bc-6.7.6.tar.xz
+
+# binutils-2.43.1
+https://sourceware.org/pub/binutils/releases/binutils-2.43.1.tar.xz
+
+# bison-3.8.2
+https://ftpmirror.gnu.org/bison/bison-3.8.2.tar.xz
+
+# bzip2-1.0.8
+https://www.sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz
+
+# check-0.15.2
+https://github.com/libcheck/check/releases/download/0.15.2/check-0.15.2.tar.gz
+
+# coreutils-9.5
+https://ftpmirror.gnu.org/coreutils/coreutils-9.5.tar.xz
+
+# dbus-1.14.10
+https://dbus.freedesktop.org/releases/dbus/dbus-1.14.10.tar.xz
+
+# dejagnu-1.6.3
+https://ftpmirror.gnu.org/dejagnu/dejagnu-1.6.3.tar.gz
+
+# diffutils-3.10
+https://ftpmirror.gnu.org/diffutils/diffutils-3.10.tar.xz
+
+# e2fsprogs-1.47.1
+https://downloads.sourceforge.net/project/e2fsprogs/e2fsprogs/v1.47.1/e2fsprogs-1.47.1.tar.gz
+
+# elfutils-0.191
+https://sourceware.org/ftp/elfutils/0.191/elfutils-0.191.tar.bz2
+
+# expat-2.6.2
+https://github.com/libexpat/libexpat/releases/download/R_2_6_2/expat-2.6.2.tar.xz
+
+# expect-5.45.4
+https://prdownloads.sourceforge.net/expect/expect5.45.4.tar.gz
+
+# file-5.45
+https://astron.com/pub/file/file-5.45.tar.gz
+
+# findutils-4.10.0
+https://ftpmirror.gnu.org/findutils/findutils-4.10.0.tar.xz
+
+# flex-2.6.4
+https://github.com/westes/flex/releases/download/v2.6.4/flex-2.6.4.tar.gz
+
+# flit_core-3.9.0
+https://pypi.org/packages/source/f/flit_core/flit_core-3.9.0.tar.gz
+
+# gawk-5.3.0
+https://ftpmirror.gnu.org/gawk/gawk-5.3.0.tar.xz
+
+# gcc-14.2.0
+https://ftpmirror.gnu.org/gcc/gcc-14.2.0/gcc-14.2.0.tar.xz
+
+# gdbm-1.24
+https://ftpmirror.gnu.org/gdbm/gdbm-1.24.tar.gz
+
+# gettext-0.22.5
+https://ftpmirror.gnu.org/gettext/gettext-0.22.5.tar.xz
+
+# glibc-2.40
+https://ftpmirror.gnu.org/glibc/glibc-2.40.tar.xz
+
+# gmp-6.3.0
+https://ftpmirror.gnu.org/gmp/gmp-6.3.0.tar.xz
+
+# gperf-3.1
+https://ftpmirror.gnu.org/gperf/gperf-3.1.tar.gz
+
+# grep-3.11
+https://ftpmirror.gnu.org/grep/grep-3.11.tar.xz
+
+# groff-1.23.0
+https://ftpmirror.gnu.org/groff/groff-1.23.0.tar.gz
+
+# grub-2.12
+https://ftpmirror.gnu.org/grub/grub-2.12.tar.xz
+
+# gzip-1.13
+https://ftpmirror.gnu.org/gzip/gzip-1.13.tar.xz
+
+# iana-etc-20240806
+https://github.com/Mic92/iana-etc/releases/download/20240806/iana-etc-20240806.tar.gz
+
+# inetutils-2.5
+https://ftpmirror.gnu.org/inetutils/inetutils-2.5.tar.xz
+
+# intltool-0.51.0
+https://launchpad.net/intltool/trunk/0.51.0/+download/intltool-0.51.0.tar.gz
+
+# iproute2-6.10.0
+https://www.kernel.org/pub/linux/utils/net/iproute2/iproute2-6.10.0.tar.xz
+
+# Jinja2-3.1.4
+https://pypi.org/packages/source/J/Jinja2/jinja2-3.1.4.tar.gz
+
+# kbd-2.6.4
+https://www.kernel.org/pub/linux/utils/kbd/kbd-2.6.4.tar.xz
+
+# kmod-33
+https://www.kernel.org/pub/linux/utils/kernel/kmod/kmod-33.tar.xz
+
+# less-661
+https://www.greenwoodsoftware.com/less/less-661.tar.gz
+
+# lfs-bootscripts-20240825
+https://www.linuxfromscratch.org/lfs/downloads/12.2/lfs-bootscripts-20240825.tar.xz
+
+# libcap-2.70
+https://www.kernel.org/pub/linux/libs/security/linux-privs/libcap2/libcap-2.70.tar.xz
+
+# libffi-3.4.6
+https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz
+
+# libpipeline-1.5.7
+https://download.savannah.gnu.org/releases/libpipeline/libpipeline-1.5.7.tar.gz
+
+# libtool-2.4.7
+https://ftpmirror.gnu.org/libtool/libtool-2.4.7.tar.xz
+
+# libxcrypt-4.4.36
+https://github.com/besser82/libxcrypt/releases/download/v4.4.36/libxcrypt-4.4.36.tar.xz
+
+# linux-6.10.5
+https://www.kernel.org/pub/linux/kernel/v6.x/linux-6.10.5.tar.xz
+
+# lz4-1.10.0
+https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz
+
+# m4-1.4.19
+https://ftpmirror.gnu.org/m4/m4-1.4.19.tar.xz
+
+# make-4.4.1
+https://ftpmirror.gnu.org/make/make-4.4.1.tar.gz
+
+# man-db-2.12.1
+https://download.savannah.gnu.org/releases/man-db/man-db-2.12.1.tar.xz
+
+# man-pages-6.9.1
+https://www.kernel.org/pub/linux/docs/man-pages/man-pages-6.9.1.tar.xz
+
+# MarkupSafe-2.1.5
+https://pypi.org/packages/source/M/MarkupSafe/MarkupSafe-2.1.5.tar.gz
+
+# meson-1.5.1
+https://github.com/mesonbuild/meson/releases/download/1.5.1/meson-1.5.1.tar.gz
+
+# mpc-1.3.1
+https://ftpmirror.gnu.org/mpc/mpc-1.3.1.tar.gz
+
+# mpfr-4.2.1
+https://ftpmirror.gnu.org/mpfr/mpfr-4.2.1.tar.xz
+
+# ncurses-6.5
+https://invisible-mirror.net/archives/ncurses/ncurses-6.5.tar.gz
+
+# ninja-1.12.1
+https://github.com/ninja-build/ninja/archive/v1.12.1/ninja-1.12.1.tar.gz
+
+# openssl-3.3.1
+https://www.openssl.org/source/openssl-3.3.1.tar.gz
+
+# patch-2.7.6
+https://ftpmirror.gnu.org/patch/patch-2.7.6.tar.xz
+
+# perl-5.40.0
+https://www.cpan.org/src/5.0/perl-5.40.0.tar.xz
+
+# pkgconf-2.3.0
+https://distfiles.ariadne.space/pkgconf/pkgconf-2.3.0.tar.xz
+
+# procps-ng-4.0.4
+https://sourceforge.net/projects/procps-ng/files/Production/procps-ng-4.0.4.tar.xz
+
+# psmisc-23.7
+https://sourceforge.net/projects/psmisc/files/psmisc/psmisc-23.7.tar.xz
+
+# Python-3.12.5
+https://www.python.org/ftp/python/3.12.5/Python-3.12.5.tar.xz
+
+# readline-8.2.13
+https://ftpmirror.gnu.org/readline/readline-8.2.13.tar.gz
+
+# sed-4.9
+https://ftpmirror.gnu.org/sed/sed-4.9.tar.xz
+
+# setuptools-72.2.0
+https://pypi.org/packages/source/s/setuptools/setuptools-72.2.0.tar.gz
+
+# shadow-4.16.0
+https://github.com/shadow-maint/shadow/releases/download/4.16.0/shadow-4.16.0.tar.xz
+
+# sysklogd-2.6.1
+https://github.com/troglobit/sysklogd/releases/download/v2.6.1/sysklogd-2.6.1.tar.gz
+
+# sysvinit-3.10
+https://github.com/slicer69/sysvinit/releases/download/3.10/sysvinit-3.10.tar.xz
+
+# tar-1.35
+https://ftpmirror.gnu.org/tar/tar-1.35.tar.xz
+
+# tcl-8.6.14
+https://downloads.sourceforge.net/tcl/tcl8.6.14-src.tar.gz
+
+# texinfo-7.1
+https://ftpmirror.gnu.org/texinfo/texinfo-7.1.tar.xz
+
+# tzdata-2024a
+https://www.iana.org/time-zones/repository/releases/tzdata2024a.tar.gz
+
+# util-linux-2.40.2
+https://www.kernel.org/pub/linux/utils/util-linux/v2.40/util-linux-2.40.2.tar.xz
+
+# vim-9.1.0660
+https://github.com/vim/vim/archive/v9.1.0660/vim-9.1.0660.tar.gz
+
+# wheel-0.44.0
+https://pypi.org/packages/source/w/wheel/wheel-0.44.0.tar.gz
+
+# XML-Parser-2.47
+https://cpan.metacpan.org/authors/id/T/TO/TODDR/XML-Parser-2.47.tar.gz
+
+# xz-5.6.2
+https://github.com/tukaani-project/xz/releases/download/v5.6.2/xz-5.6.2.tar.xz
+
+# zlib-1.3.1
+https://zlib.net/zlib-1.3.1.tar.gz
+
+# zstd-1.5.6
+https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-1.5.6.tar.gz
+
+# =============================================================================
+# LFS 12.2 Patches
+# =============================================================================
+
+# glibc-2.40-fhs-1 patch
+https://www.linuxfromscratch.org/patches/lfs/12.2/glibc-2.40-fhs-1.patch
+
+# kbd-2.6.4-backspace-1 patch
+https://www.linuxfromscratch.org/patches/lfs/12.2/kbd-2.6.4-backspace-1.patch
+
+# sysvinit-3.10-consolidated-1 patch
+https://www.linuxfromscratch.org/patches/lfs/12.2/sysvinit-3.10-consolidated-1.patch
+
+# =============================================================================
+# BLFS Extras - Hardened Nginx Proxy Appliance
+# =============================================================================
+
+# nginx-1.27.2 (reverse proxy)
+https://nginx.org/download/nginx-1.27.2.tar.gz
+
+# dropbear-2024.86 (lightweight SSH server)
+https://matt.ucc.asn.au/dropbear/releases/dropbear-2024.86.tar.bz2
+
+# iptables-1.8.10 (firewall)
+https://www.netfilter.org/projects/iptables/files/iptables-1.8.10.tar.xz
+
+# nfs-utils-2.6.4 (NFS client/server)
+https://downloads.sourceforge.net/nfs/nfs-utils-2.6.4.tar.xz
+
+# rpcbind-1.2.6 (NFS dependency)
+https://downloads.sourceforge.net/rpcbind/rpcbind-1.2.6.tar.bz2
+
+# libtirpc-1.3.4 (NFS/RPC dependency)
+https://downloads.sourceforge.net/libtirpc/libtirpc-1.3.4.tar.bz2
+
+# pcre2-10.43 (nginx dependency for regex support)
+https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.43/pcre2-10.43.tar.bz2
+
+# acme.sh-3.0.7 (ACME/Let's Encrypt client - shell-based, zero deps)
+https://github.com/acmesh-official/acme.sh/archive/3.0.7/acme.sh-3.0.7.tar.gz
+
+# busybox-1.36.1 (static build for ARM64 initramfs)
+https://busybox.net/downloads/busybox-1.36.1.tar.bz2

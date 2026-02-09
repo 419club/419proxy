@@ -1,0 +1,255 @@
+#!/bin/bash
+# rc.sysinit - Main boot initialization script for LFS Nginx Proxy Appliance
+# This is the heart of the stateless boot: brings up networking, mounts NFS,
+# copies config, and starts all services.
+#
+# Boot flow:
+#   BIOS/UEFI -> GRUB -> kernel + squashfs
+#   -> overlayfs (squashfs lower + tmpfs upper)
+#   -> this script runs:
+#       1. Mount essential filesystems
+#       2. Configure networking (DHCP or static from kernel cmdline)
+#       3. Mount NFS share (address from /etc/nfs-boot.conf or kernel cmdline)
+#       4. Copy nginx config from NFS to /etc/nginx/
+#       5. Copy SSH authorized_keys from NFS (optional)
+#       6. Apply sysctl hardening
+#       7. Start iptables
+#       8. Start dropbear
+#       9. Start nginx
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+# Source init library functions if available
+[ -r /etc/init.d/functions ] && . /etc/init.d/functions
+
+echo ""
+echo "============================================"
+echo "  419Proxy Appliance"
+echo "  Booting..."
+echo "============================================"
+echo ""
+
+# ─── Mount essential filesystems ───
+echo "[*] Mounting essential filesystems..."
+
+mount -t proc proc /proc 2>/dev/null || true
+mount -t sysfs sysfs /sys 2>/dev/null || true
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts 2>/dev/null || true
+mount -t tmpfs tmpfs /dev/shm 2>/dev/null || true
+mount -t tmpfs tmpfs /run 2>/dev/null || true
+mount -t tmpfs tmpfs /tmp 2>/dev/null || true
+
+# Create runtime directories
+mkdir -p /run/lock /var/log /var/tmp
+
+# ─── Set hostname ───
+if [ -f /etc/hostname ]; then
+    hostname "$(cat /etc/hostname)"
+fi
+echo "[*] Hostname: $(hostname)"
+
+# ─── Parse kernel command line for our custom parameters ───
+echo "[*] Parsing kernel command line..."
+
+NFS_SERVER=""
+NFS_PATH=""
+IP_CONFIG=""
+
+for param in $(cat /proc/cmdline); do
+    case "$param" in
+        nfs_server=*) NFS_SERVER="${param#nfs_server=}" ;;
+        nfs_path=*)   NFS_PATH="${param#nfs_path=}" ;;
+        ip=*)         IP_CONFIG="${param#ip=}" ;;
+    esac
+done
+
+# Fall back to config file if kernel cmdline didn't have NFS params
+if [ -z "$NFS_SERVER" ] && [ -f /etc/nfs-boot.conf ]; then
+    . /etc/nfs-boot.conf
+    NFS_SERVER="${NFS_SERVER:-}"
+    NFS_PATH="${NFS_PATH:-}"
+fi
+
+echo "    NFS Server: ${NFS_SERVER:-<not set>}"
+echo "    NFS Path:   ${NFS_PATH:-<not set>}"
+echo "    IP Config:  ${IP_CONFIG:-dhcp}"
+
+# ─── Configure networking ───
+echo "[*] Configuring network..."
+
+# Bring up loopback
+ip link set lo up
+ip addr add 127.0.0.1/8 dev lo 2>/dev/null || true
+
+# Find the first available ethernet interface
+ETH_IFACE=""
+for iface in /sys/class/net/*; do
+    iface=$(basename "$iface")
+    [ "$iface" = "lo" ] && continue
+    ETH_IFACE="$iface"
+    break
+done
+
+if [ -z "$ETH_IFACE" ]; then
+    echo "[!] WARNING: No network interface found!"
+else
+    echo "    Using interface: $ETH_IFACE"
+    ip link set "$ETH_IFACE" up
+
+    if [ "$IP_CONFIG" = "dhcp" ] || [ -z "$IP_CONFIG" ]; then
+        # Use DHCP (requires a DHCP client - try what's available)
+        echo "    Requesting DHCP lease..."
+        if command -v dhcpcd >/dev/null 2>&1; then
+            dhcpcd -w "$ETH_IFACE" 2>/dev/null
+        elif command -v udhcpc >/dev/null 2>&1; then
+            udhcpc -i "$ETH_IFACE" -s /etc/udhcpc.script 2>/dev/null
+        else
+            # Fallback: use kernel IP autoconfiguration (ip= param handles it)
+            echo "    No DHCP client found, relying on kernel ip= parameter"
+        fi
+    else
+        # Static IP configuration from kernel cmdline
+        # Format: ip=<client-ip>::<gateway>:<netmask>::<device>:none
+        IFS=':' read -ra IP_PARTS <<< "$IP_CONFIG"
+        CLIENT_IP="${IP_PARTS[0]:-}"
+        GATEWAY="${IP_PARTS[2]:-}"
+        NETMASK="${IP_PARTS[3]:-255.255.255.0}"
+
+        if [ -n "$CLIENT_IP" ]; then
+            echo "    Static IP: $CLIENT_IP/$NETMASK"
+            ip addr add "${CLIENT_IP}/${NETMASK}" dev "$ETH_IFACE" 2>/dev/null || true
+            if [ -n "$GATEWAY" ]; then
+                ip route add default via "$GATEWAY" 2>/dev/null || true
+            fi
+        fi
+    fi
+
+    # Wait for DHCP to assign an IP (up to 15 seconds)
+    ASSIGNED_IP=""
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+        ASSIGNED_IP=$(ip -4 addr show "$ETH_IFACE" 2>/dev/null | awk '/inet / {split($2,a,"/"); print a[1]}' | head -1)
+        [ -n "$ASSIGNED_IP" ] && break
+        sleep 1
+    done
+    echo "    Assigned IP: ${ASSIGNED_IP:-<none>}"
+fi
+
+# ─── Mount NFS share and pull configuration ───
+NFS_MOUNTED=false
+
+if [ -n "$NFS_SERVER" ] && [ -n "$NFS_PATH" ]; then
+    echo "[*] Mounting NFS configuration share..."
+    mkdir -p /mnt/nfs-config
+
+    # Try NFSv4 first, fall back to NFSv3
+    if mount -t nfs4 "${NFS_SERVER}:${NFS_PATH}" /mnt/nfs-config -o ro,nolock,timeo=10,retrans=2 2>/dev/null; then
+        NFS_MOUNTED=true
+        echo "    NFS mounted (v4): ${NFS_SERVER}:${NFS_PATH}"
+    elif mount -t nfs "${NFS_SERVER}:${NFS_PATH}" /mnt/nfs-config -o ro,nolock,vers=3,timeo=10,retrans=2 2>/dev/null; then
+        NFS_MOUNTED=true
+        echo "    NFS mounted (v3): ${NFS_SERVER}:${NFS_PATH}"
+    else
+        echo "[!] WARNING: Failed to mount NFS share!"
+        echo "    Will use built-in fallback configuration."
+    fi
+
+    if $NFS_MOUNTED; then
+        # ─── Copy nginx configuration ───
+        if [ -d /mnt/nfs-config/nginx ]; then
+            echo "    Copying nginx configuration from NFS..."
+            # Backup default config
+            cp -a /etc/nginx /etc/nginx.default 2>/dev/null || true
+            # Copy NFS config (preserving structure)
+            cp -a /mnt/nfs-config/nginx/* /etc/nginx/
+            echo "    Nginx config updated from NFS"
+        fi
+
+        # ─── Copy SSH authorized_keys ───
+        if [ -f /mnt/nfs-config/ssh/authorized_keys ]; then
+            echo "    Installing SSH authorized_keys from NFS..."
+            mkdir -p /root/.ssh
+            chmod 700 /root/.ssh
+            cp /mnt/nfs-config/ssh/authorized_keys /root/.ssh/
+            chmod 600 /root/.ssh/authorized_keys
+            echo "    SSH keys installed"
+        fi
+
+        # ─── Copy static web content ───
+        if [ -d /mnt/nfs-config/www ]; then
+            echo "    Copying static web content from NFS..."
+            mkdir -p /var/www
+            cp -a /mnt/nfs-config/www/* /var/www/
+            chown -R nginx:nginx /var/www
+            echo "    Static sites installed"
+        fi
+
+        # ─── Update admin panel from NFS ───
+        if [ -d /mnt/nfs-config/admin ]; then
+            echo "    Updating admin panel from NFS..."
+            mkdir -p /opt/419proxy-admin/static
+            cp -a /mnt/nfs-config/admin/* /opt/419proxy-admin/
+            echo "    Admin panel updated"
+        fi
+
+        # ─── Apply network override if present ───
+        if [ -f /mnt/nfs-config/network.conf ]; then
+            echo "    Applying network configuration override..."
+            . /mnt/nfs-config/network.conf
+        fi
+
+        # ─── Apply custom sysctl if present ───
+        if [ -f /mnt/nfs-config/sysctl.conf ]; then
+            echo "    Applying custom sysctl from NFS..."
+            cp /mnt/nfs-config/sysctl.conf /etc/sysctl.d/50-custom.conf
+        fi
+
+        # Unmount NFS (we've copied what we need)
+        umount /mnt/nfs-config 2>/dev/null || true
+        echo "    NFS share unmounted (config copied to RAM)"
+    fi
+else
+    echo "[*] No NFS server configured - using built-in defaults"
+fi
+
+# ─── Apply sysctl hardening ───
+echo "[*] Applying sysctl kernel hardening..."
+if [ -f /etc/sysctl.conf ]; then
+    sysctl -p /etc/sysctl.conf 2>/dev/null || true
+fi
+for f in /etc/sysctl.d/*.conf; do
+    [ -f "$f" ] && sysctl -p "$f" 2>/dev/null || true
+done
+
+# ─── Generate Dropbear host keys (ephemeral) ───
+echo "[*] Generating ephemeral SSH host keys..."
+mkdir -p /etc/dropbear
+if command -v dropbearkey >/dev/null 2>&1; then
+    dropbearkey -t rsa -f /etc/dropbear/dropbear_rsa_host_key -s 4096 2>/dev/null
+    dropbearkey -t ecdsa -f /etc/dropbear/dropbear_ecdsa_host_key 2>/dev/null
+    dropbearkey -t ed25519 -f /etc/dropbear/dropbear_ed25519_host_key 2>/dev/null
+    echo "    Host keys generated"
+fi
+
+# ─── Services are started by SysVinit runlevel scripts (rc3.d) ───
+# rc.sysinit only does system setup; services start via S10iptables,
+# S20dropbear, S30nginx, S40admin in /etc/rc.d/rc3.d/
+echo "[*] System initialization complete, services will start via runlevel 3..."
+
+# ─── Save IP for status display after services start ───
+echo "$ASSIGNED_IP" > /run/419proxy-ip
+
+# ─── Print init status ───
+echo ""
+echo "============================================"
+echo "  419Proxy - System Initialized"
+echo "============================================"
+echo ""
+echo "  Hostname:  $(hostname)"
+echo "  IP:        ${ASSIGNED_IP:-unknown}"
+echo "  NFS:       $(if $NFS_MOUNTED; then echo 'config loaded'; else echo 'not configured'; fi)"
+echo ""
+echo "  Starting services via runlevel 3..."
+echo ""

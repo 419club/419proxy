@@ -1,0 +1,47 @@
+#!/bin/sh
+# rc.admin - 419Proxy Admin Panel service script
+# Starts the Python-based web admin panel on port 9443 (HTTPS) or 9080 (HTTP)
+
+DAEMON="/opt/419proxy-admin/419proxy-admin.py"
+PIDFILE="/var/run/419proxy-admin.pid"
+LOGFILE="/var/log/419proxy-admin.log"
+
+case "$1" in
+    start)
+        echo "Starting 419Proxy Admin Panel..."
+        if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+            echo "  Already running (PID $(cat "$PIDFILE"))"
+            exit 0
+        fi
+        python3 "$DAEMON" >> "$LOGFILE" 2>&1 &
+        echo $! > "$PIDFILE"
+        echo "  Started (PID $!)"
+        ;;
+    stop)
+        echo "Stopping 419Proxy Admin Panel..."
+        if [ -f "$PIDFILE" ]; then
+            kill "$(cat "$PIDFILE")" 2>/dev/null
+            rm -f "$PIDFILE"
+            echo "  Stopped"
+        else
+            echo "  Not running"
+        fi
+        ;;
+    restart)
+        $0 stop
+        sleep 1
+        $0 start
+        ;;
+    status)
+        if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+            echo "419Proxy Admin Panel is running (PID $(cat "$PIDFILE"))"
+        else
+            echo "419Proxy Admin Panel is not running"
+            exit 1
+        fi
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac

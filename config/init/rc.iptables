@@ -1,0 +1,53 @@
+#!/bin/bash
+# rc.iptables - Firewall service control script
+# Usage: rc.iptables {start|stop|restart|status}
+
+RULES_SCRIPT="/etc/iptables-rules.sh"
+
+case "$1" in
+    start)
+        echo "Starting firewall..."
+        if [ -x "$RULES_SCRIPT" ]; then
+            bash "$RULES_SCRIPT"
+            echo "Firewall rules applied"
+        else
+            echo "ERROR: $RULES_SCRIPT not found or not executable"
+            exit 1
+        fi
+        ;;
+
+    stop)
+        echo "Stopping firewall (flushing rules)..."
+        # Flush all rules and set default ACCEPT
+        iptables -F
+        iptables -X
+        iptables -t nat -F
+        iptables -t nat -X
+        iptables -t mangle -F
+        iptables -t mangle -X
+        iptables -P INPUT ACCEPT
+        iptables -P FORWARD ACCEPT
+        iptables -P OUTPUT ACCEPT
+        echo "Firewall stopped (all traffic allowed)"
+        ;;
+
+    restart)
+        $0 stop
+        $0 start
+        ;;
+
+    status)
+        echo "=== Filter table ==="
+        iptables -L -n -v --line-numbers
+        echo ""
+        echo "=== NAT table ==="
+        iptables -t nat -L -n -v --line-numbers
+        ;;
+
+    *)
+        echo "Usage: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac
+
+exit 0

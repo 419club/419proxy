@@ -1,0 +1,16 @@
+# 419Proxy RPi 4 - Raspberry Pi firmware boot configuration
+# This file is read by the RPi bootloader (start4.elf)
+
+arm_64bit=1
+kernel=kernel8.img
+initramfs initramfs.cpio.gz followkernel
+disable_overscan=1
+dtparam=audio=off
+gpu_mem=16
+enable_uart=1
+
+[pi4]
+max_framebuffers=2
+arm_boost=1
+
+[all]

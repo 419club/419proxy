@@ -1,0 +1,1 @@
+console=serial0,115200 console=tty1 boot=live toram nfs_server=192.168.69.10 nfs_path=/export/nginx-proxy ip=dhcp quiet

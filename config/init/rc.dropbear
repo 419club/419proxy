@@ -1,0 +1,84 @@
+#!/bin/bash
+# rc.dropbear - Dropbear SSH service control script
+# Usage: rc.dropbear {start|stop|restart|status}
+
+NAME="dropbear"
+DAEMON="/usr/sbin/dropbear"
+PIDFILE="/run/dropbear.pid"
+KEYDIR="/etc/dropbear"
+
+# Dropbear options:
+#   -R  Generate host keys on first connection (if missing)
+#   -p  Listen port (default 22)
+#   -w  Disallow root login (remove if you need root SSH)
+#   -s  Disable password logins (key-only, more secure)
+OPTS="-p 22 -P $PIDFILE"
+
+# If authorized_keys exist, enforce key-only auth
+if [ -f /root/.ssh/authorized_keys ]; then
+    OPTS="$OPTS -s"
+fi
+
+generate_keys() {
+    mkdir -p "$KEYDIR"
+    if [ ! -f "$KEYDIR/dropbear_rsa_host_key" ]; then
+        echo "Generating RSA host key..."
+        dropbearkey -t rsa -f "$KEYDIR/dropbear_rsa_host_key" -s 4096 2>/dev/null
+    fi
+    if [ ! -f "$KEYDIR/dropbear_ecdsa_host_key" ]; then
+        echo "Generating ECDSA host key..."
+        dropbearkey -t ecdsa -f "$KEYDIR/dropbear_ecdsa_host_key" 2>/dev/null
+    fi
+    if [ ! -f "$KEYDIR/dropbear_ed25519_host_key" ]; then
+        echo "Generating Ed25519 host key..."
+        dropbearkey -t ed25519 -f "$KEYDIR/dropbear_ed25519_host_key" 2>/dev/null
+    fi
+}
+
+case "$1" in
+    start)
+        echo "Starting $NAME..."
+        if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+            echo "$NAME is already running (PID $(cat "$PIDFILE"))"
+            exit 0
+        fi
+        generate_keys
+        $DAEMON $OPTS
+        echo "$NAME started on port 22"
+        ;;
+
+    stop)
+        echo "Stopping $NAME..."
+        if [ -f "$PIDFILE" ]; then
+            kill "$(cat "$PIDFILE")" 2>/dev/null
+            rm -f "$PIDFILE"
+            echo "$NAME stopped"
+        else
+            # Try to find and kill by name
+            killall dropbear 2>/dev/null || true
+            echo "$NAME stopped"
+        fi
+        ;;
+
+    restart)
+        $0 stop
+        sleep 1
+        $0 start
+        ;;
+
+    status)
+        if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+            echo "$NAME is running (PID $(cat "$PIDFILE"))"
+        else
+            echo "$NAME is not running"
+            exit 1
+        fi
+        ;;
+
+    *)
+        echo "Usage: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac
+
+exit 0
