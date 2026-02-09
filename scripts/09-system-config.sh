@@ -30,6 +30,7 @@ install_init_scripts() {
     install -m 755 "$CONFIG_DIR/init/rc.iptables"  /etc/rc.d/init.d/iptables
     install -m 755 "$CONFIG_DIR/init/rc.shutdown"   /etc/rc.d/init.d/rc.shutdown
     install -m 755 "$CONFIG_DIR/init/rc.admin"     /etc/rc.d/init.d/admin
+    install -m 755 "$CONFIG_DIR/init/rc.acme-renew" /etc/rc.d/init.d/acme-renew
 
     # Create runlevel symlinks (runlevel 3 = multi-user with networking)
     # S = start, K = kill, number = order
@@ -39,6 +40,7 @@ install_init_scripts() {
     ln -sf ../init.d/dropbear   S20dropbear
     ln -sf ../init.d/nginx      S30nginx
     ln -sf ../init.d/admin      S40admin
+    ln -sf ../init.d/acme-renew S50acme
 
     # Shutdown links
     cd /etc/rc.d/rc0.d
@@ -46,6 +48,7 @@ install_init_scripts() {
     ln -sf ../init.d/nginx      K10nginx
     ln -sf ../init.d/dropbear   K20dropbear
     ln -sf ../init.d/iptables   K30iptables
+    ln -sf ../init.d/acme-renew K45acme
     ln -sf ../init.d/rc.shutdown K90shutdown
 
     cd /etc/rc.d/rc6.d
@@ -53,6 +56,7 @@ install_init_scripts() {
     ln -sf ../init.d/nginx      K10nginx
     ln -sf ../init.d/dropbear   K20dropbear
     ln -sf ../init.d/iptables   K30iptables
+    ln -sf ../init.d/acme-renew K45acme
     ln -sf ../init.d/rc.shutdown K90shutdown
 
     log_success "Init scripts installed"
@@ -104,6 +108,25 @@ install_nfs_config() {
     mkdir -pv /mnt/nfs-config
 
     log_success "NFS boot config installed"
+}
+
+# ─── Install config source definition ───
+install_config_source() {
+    log_step "Installing config source configuration..."
+
+    install -m 644 "$CONFIG_DIR/config-source.conf" /etc/config-source.conf
+
+    log_success "Config source definition installed"
+}
+
+# ─── Install logging configuration ───
+install_logging_config() {
+    log_step "Installing logging configuration..."
+
+    install -m 644 "$CONFIG_DIR/logging.conf" /etc/logging.conf
+    install -m 644 "$CONFIG_DIR/nginx/logging.conf" /etc/nginx/logging.conf
+
+    log_success "Logging configuration installed"
 }
 
 # ─── Apply sysctl hardening ───
@@ -327,6 +350,8 @@ cleanup_build() {
 checkpoint_run "09" "init-scripts"      install_init_scripts
 checkpoint_run "09" "inittab"           configure_inittab
 checkpoint_run "09" "nfs-config"        install_nfs_config
+checkpoint_run "09" "config-source"     install_config_source
+checkpoint_run "09" "logging-config"    install_logging_config
 checkpoint_run "09" "sysctl"            install_sysctl_hardening
 checkpoint_run "09" "firewall"          install_firewall
 checkpoint_run "09" "nginx-config"      install_nginx_config

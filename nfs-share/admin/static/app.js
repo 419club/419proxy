@@ -32,9 +32,10 @@ function navigateToPage(page) {
   if (page === 'sites') loadSites();
   if (page === 'config') loadConfigs();
   if (page === 'logs') loadLogs();
-  if (page === 'ssl') { loadSSL(); loadAcmeSettings(); }
+  if (page === 'ssl') { loadSSL(); loadAcmeSettings(); loadAcmeRenewStatus(); }
   if (page === 'network') loadNetwork();
   if (page === 'config-source') loadConfigSource();
+  if (page === 'system') loadLogging();
 }
 
 // ─── API Helpers ────────────────────────────────────────────────────────────
@@ -185,12 +186,25 @@ function refreshStatus() {
       document.getElementById('svc-nginx-info').textContent = nginxInfo;
     }
 
-    // NFS / Config source
-    var nfs = data.nfs;
-    if (nfs) {
-      document.getElementById('val-nfs').textContent =
-        nfs.server ? nfs.server + ':' + nfs.path : 'Not configured';
-      document.getElementById('val-nfs').style.color = nfs.server ? 'var(--text)' : 'var(--yellow)';
+    // Config source
+    var cs = data.config_source;
+    if (cs) {
+      var csText = cs.protocol.toUpperCase();
+      if (cs.protocol === 'nfs' && cs.nfs_server) {
+        csText += ': ' + cs.nfs_server + ':' + cs.nfs_path;
+      } else if (cs.protocol !== 'nfs') {
+        csText += ' (configured)';
+      }
+      document.getElementById('val-nfs').textContent = csText || 'Not configured';
+      document.getElementById('val-nfs').style.color = cs.nfs_server || cs.protocol !== 'nfs' ? 'var(--text)' : 'var(--yellow)';
+    } else {
+      // Fallback to old NFS data
+      var nfs = data.nfs;
+      if (nfs) {
+        document.getElementById('val-nfs').textContent =
+          nfs.server ? nfs.server + ':' + nfs.path : 'Not configured';
+        document.getElementById('val-nfs').style.color = nfs.server ? 'var(--text)' : 'var(--yellow)';
+      }
     }
 
     // Dropbear
@@ -734,76 +748,152 @@ function toggleConfigSource() {
 }
 
 function loadConfigSource() {
-  if (statusData && statusData.nfs) {
-    document.getElementById('cs-nfs-server').value = statusData.nfs.server || '';
-    document.getElementById('cs-nfs-path').value = statusData.nfs.path || '';
-  }
+  apiFetch('/api/config-source').then(function(data) {
+    if (!data) return;
+    var proto = data.protocol || 'nfs';
+    document.getElementById('cs-protocol').value = proto;
+    toggleConfigSource();
+    // NFS fields
+    document.getElementById('cs-nfs-server').value = data.nfs_server || '';
+    document.getElementById('cs-nfs-path').value = data.nfs_path || '';
+    // HTTPS fields
+    document.getElementById('cs-https-url').value = data.https_url || '';
+    document.getElementById('cs-https-auth').value = data.https_auth || '';
+    document.getElementById('cs-https-verify').value = data.https_verify || 'yes';
+    // S3 fields
+    document.getElementById('cs-s3-bucket').value = data.s3_bucket || '';
+    document.getElementById('cs-s3-prefix').value = data.s3_prefix || '';
+    document.getElementById('cs-s3-region').value = data.s3_region || 'us-east-1';
+    document.getElementById('cs-s3-key').value = data.s3_key || '';
+    if (data.s3_secret) document.getElementById('cs-s3-secret').placeholder = '(set - enter new to change)';
+    document.getElementById('cs-s3-endpoint').value = data.s3_endpoint || '';
+  });
 }
 
 function saveConfigSource() {
   var proto = document.getElementById('cs-protocol').value;
   var out = document.getElementById('cs-output');
+  var payload = { protocol: proto };
 
   if (proto === 'nfs') {
-    var server = document.getElementById('cs-nfs-server').value;
-    var path = document.getElementById('cs-nfs-path').value;
-    apiPost('/api/nfs/settings', { server: server, path: path }).then(function(data) {
-      if (data) out.textContent = data.output || '';
-    });
-  } else {
-    // For other protocols, save to a config file
-    var config = gatherConfigSourceFields(proto);
-    apiPost('/api/config/save', {
-      filename: 'conf.d/config-source.json',
-      content: JSON.stringify(config, null, 2),
-      save_to_nfs: true
-    }).then(function(data) {
-      if (data) out.textContent = data.output || '';
-    });
+    payload.nfs_server = document.getElementById('cs-nfs-server').value;
+    payload.nfs_path = document.getElementById('cs-nfs-path').value;
+  } else if (proto === 'https') {
+    payload.https_url = document.getElementById('cs-https-url').value;
+    payload.https_auth = document.getElementById('cs-https-auth').value;
+    payload.https_verify = document.getElementById('cs-https-verify').value;
+  } else if (proto === 's3') {
+    payload.s3_bucket = document.getElementById('cs-s3-bucket').value;
+    payload.s3_prefix = document.getElementById('cs-s3-prefix').value;
+    payload.s3_region = document.getElementById('cs-s3-region').value;
+    payload.s3_key = document.getElementById('cs-s3-key').value;
+    payload.s3_secret = document.getElementById('cs-s3-secret').value;
+    payload.s3_endpoint = document.getElementById('cs-s3-endpoint').value;
   }
-}
 
-function gatherConfigSourceFields(proto) {
-  var config = { protocol: proto };
-  var prefix = 'cs-' + proto + '-';
-  var container = document.getElementById('cs-' + proto);
-  if (container) {
-    container.querySelectorAll('input, select').forEach(function(el) {
-      var key = el.id.replace(prefix, '');
-      if (el.value) config[key] = el.value;
-    });
-  }
-  return config;
+  apiPost('/api/config-source/settings', payload).then(function(data) {
+    if (data) out.textContent = data.output || '';
+  });
 }
 
 function testConfigSource() {
   var out = document.getElementById('cs-output');
   out.textContent = 'Testing connection...';
   var proto = document.getElementById('cs-protocol').value;
+  var payload = { protocol: proto };
+
   if (proto === 'nfs') {
-    apiPost('/api/nfs/settings', {
-      server: document.getElementById('cs-nfs-server').value,
-      path: document.getElementById('cs-nfs-path').value,
-    }).then(function(data) {
-      if (data && data.success) {
-        // Try to actually mount
-        apiFetch('/api/nfs').then(function(pull) {
-          out.textContent = (data.output || '') + '\n' + JSON.stringify(pull, null, 2);
-        });
-      } else {
-        out.textContent = (data && data.output) ? data.output : 'Failed';
-      }
-    });
-  } else {
-    out.textContent = 'Test not yet implemented for ' + proto;
+    payload.nfs_server = document.getElementById('cs-nfs-server').value;
+    payload.nfs_path = document.getElementById('cs-nfs-path').value;
+  } else if (proto === 'https') {
+    payload.https_url = document.getElementById('cs-https-url').value;
+    payload.https_auth = document.getElementById('cs-https-auth').value;
+    payload.https_verify = document.getElementById('cs-https-verify').value;
+  } else if (proto === 's3') {
+    payload.s3_bucket = document.getElementById('cs-s3-bucket').value;
+    payload.s3_prefix = document.getElementById('cs-s3-prefix').value;
+    payload.s3_region = document.getElementById('cs-s3-region').value;
+    payload.s3_key = document.getElementById('cs-s3-key').value;
+    payload.s3_secret = document.getElementById('cs-s3-secret').value;
+    payload.s3_endpoint = document.getElementById('cs-s3-endpoint').value;
   }
+
+  apiPost('/api/config-source/test', payload).then(function(data) {
+    if (data) out.textContent = data.output || '';
+  });
 }
 
 function pullConfigNow() {
   var out = document.getElementById('cs-output');
   out.textContent = 'Pulling config...';
-  apiPost('/api/nfs/repull').then(function(data) {
+  apiPost('/api/config-source/pull').then(function(data) {
     if (data) out.textContent = data.output || '';
+  });
+}
+
+// ─── Logging ────────────────────────────────────────────────────────────────
+function switchLogMode(mode) {
+  document.querySelectorAll('[data-logmode]').forEach(function(btn) {
+    btn.classList.toggle('active', btn.dataset.logmode === mode);
+  });
+  document.getElementById('logging-syslog-fields').style.display = mode === 'syslog' ? '' : 'none';
+}
+
+function getSelectedLogMode() {
+  var active = document.querySelector('[data-logmode].active');
+  return active ? active.dataset.logmode : 'file';
+}
+
+function loadLogging() {
+  apiFetch('/api/logging').then(function(data) {
+    if (!data) return;
+    switchLogMode(data.log_mode || 'file');
+    document.getElementById('log-syslog-server').value = data.syslog_server || '';
+    document.getElementById('log-syslog-port').value = data.syslog_port || '514';
+    document.getElementById('log-syslog-tag').value = data.syslog_tag || '419proxy';
+  });
+}
+
+function saveLogging() {
+  var mode = getSelectedLogMode();
+  var out = document.getElementById('logging-output');
+  var payload = {
+    log_mode: mode,
+    syslog_server: document.getElementById('log-syslog-server').value,
+    syslog_port: document.getElementById('log-syslog-port').value,
+    syslog_tag: document.getElementById('log-syslog-tag').value
+  };
+  out.textContent = 'Saving...';
+  apiPost('/api/logging/settings', payload).then(function(data) {
+    if (data) out.textContent = data.output || '';
+  });
+}
+
+// ─── ACME Renewal Daemon ────────────────────────────────────────────────────
+function loadAcmeRenewStatus() {
+  apiFetch('/api/acme/renew-status').then(function(data) {
+    if (!data) return;
+    var badge = document.getElementById('acme-renew-badge');
+    var info = document.getElementById('acme-renew-info');
+    if (badge) {
+      badge.textContent = data.running ? 'Running' : 'Stopped';
+      badge.className = 'badge ' + (data.running ? 'running' : 'stopped');
+    }
+    if (info) {
+      if (data.running) {
+        info.textContent = 'PID: ' + (data.pid || '--') + ' | Checks every 12 hours';
+      } else if (!data.acme_installed) {
+        info.textContent = 'acme.sh not installed';
+      } else {
+        info.textContent = 'Daemon is not running';
+      }
+    }
+  });
+}
+
+function toggleAcmeRenew(action) {
+  apiPost('/api/acme/renew-toggle', { action: action }).then(function() {
+    setTimeout(loadAcmeRenewStatus, 500);
   });
 }
 

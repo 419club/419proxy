@@ -128,8 +128,8 @@
         <option value="nfs">NFS</option>
         <option value="https">HTTPS</option>
         <option value="s3">S3</option>
-        <option value="smb">SMB/CIFS</option>
-        <option value="rsync">Rsync (over SSH)</option>
+        <option value="smb" disabled>SMB/CIFS (coming soon)</option>
+        <option value="rsync" disabled>Rsync over SSH (coming soon)</option>
       </select>
     </div>
 
@@ -312,6 +312,20 @@
       <button class="btn btn-secondary" onclick="renewAcmeCerts()">Renew All</button>
     </div>
     <pre id="acme-output" class="output-box"></pre>
+
+    <h3 style="margin-top:32px">Auto-Renewal</h3>
+    <p class="page-desc" style="margin:0 0 16px">Background daemon that checks for certificate renewal every 12 hours.</p>
+    <div class="service-mini-card">
+      <div class="service-mini-header">
+        <strong>ACME Renewal Daemon</strong>
+        <span class="badge" id="acme-renew-badge">--</span>
+      </div>
+      <p id="acme-renew-info">Status: checking...</p>
+      <div class="service-actions">
+        <button class="btn btn-sm" id="acme-renew-start-btn" onclick="toggleAcmeRenew('start')">Start</button>
+        <button class="btn btn-sm" id="acme-renew-stop-btn" onclick="toggleAcmeRenew('stop')">Stop</button>
+      </div>
+    </div>
   </section>
 
   <!-- Network -->
@@ -426,6 +440,38 @@
         <h3>Config Pull</h3>
         <p>Re-fetch configuration from the config source and reload all services.</p>
         <button class="btn" onclick="apiPost('/api/nfs/repull')">Pull &amp; Reload</button>
+      </div>
+      <div class="system-card">
+        <h3>Logging</h3>
+        <p>Configure where nginx sends access and error logs.</p>
+        <div class="form-group">
+          <label>Log Mode</label>
+          <div class="template-selector">
+            <button type="button" class="template-btn active" data-logmode="file" onclick="switchLogMode('file')">File</button>
+            <button type="button" class="template-btn" data-logmode="syslog" onclick="switchLogMode('syslog')">Syslog</button>
+            <button type="button" class="template-btn" data-logmode="off" onclick="switchLogMode('off')">Off</button>
+          </div>
+        </div>
+        <div id="logging-syslog-fields" style="display:none">
+          <div class="form-row">
+            <div class="form-group">
+              <label>Syslog Server</label>
+              <input type="text" id="log-syslog-server" placeholder="192.168.69.10">
+            </div>
+            <div class="form-group">
+              <label>Port</label>
+              <input type="text" id="log-syslog-port" placeholder="514" value="514">
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Tag</label>
+            <input type="text" id="log-syslog-tag" placeholder="419proxy" value="419proxy">
+          </div>
+        </div>
+        <div class="config-actions">
+          <button class="btn" onclick="saveLogging()">Save Logging Settings</button>
+        </div>
+        <pre id="logging-output" class="output-box"></pre>
       </div>
       <div class="system-card danger">
         <h3>Power</h3>

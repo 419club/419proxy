@@ -1,0 +1,119 @@
+#!/bin/bash
+# rc.acme-renew - ACME certificate auto-renewal daemon for 419Proxy
+# Runs a background loop that checks for certificate renewal every 12 hours.
+# Renewed certs are saved back to the config source if possible.
+
+PIDFILE="/run/acme-renew.pid"
+ACME_BIN="/etc/acme.sh/acme.sh"
+ACME_CONF="/etc/acme.sh/account.conf"
+CONFIG_SOURCE="/etc/config-source.conf"
+INTERVAL=43200  # 12 hours in seconds
+LOG_TAG="acme-renew"
+
+log_msg() {
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] [$LOG_TAG] $1"
+    logger -t "$LOG_TAG" "$1" 2>/dev/null || true
+}
+
+save_certs_to_source() {
+    # Try to persist renewed certs back to the config source
+    if [ ! -f "$CONFIG_SOURCE" ]; then
+        return
+    fi
+    . "$CONFIG_SOURCE"
+    case "${PROTOCOL:-nfs}" in
+        nfs)
+            if [ -n "$NFS_SERVER" ] && [ -n "$NFS_PATH" ]; then
+                local mnt="/tmp/acme-nfs-$$"
+                mkdir -p "$mnt"
+                if mount -t nfs4 "${NFS_SERVER}:${NFS_PATH}" "$mnt" -o rw,nolock,timeo=10 2>/dev/null || \
+                   mount -t nfs "${NFS_SERVER}:${NFS_PATH}" "$mnt" -o rw,nolock,vers=3,timeo=10 2>/dev/null; then
+                    mkdir -p "$mnt/nginx/ssl"
+                    cp -a /etc/nginx/ssl/*.pem /etc/nginx/ssl/*.key "$mnt/nginx/ssl/" 2>/dev/null
+                    umount "$mnt" 2>/dev/null
+                    log_msg "Renewed certs saved to NFS"
+                else
+                    log_msg "WARNING: Could not mount NFS to save renewed certs"
+                fi
+                rmdir "$mnt" 2>/dev/null
+            fi
+            ;;
+        *)
+            log_msg "Cert save-back not supported for protocol: ${PROTOCOL}"
+            ;;
+    esac
+}
+
+renewal_loop() {
+    log_msg "Renewal daemon started (interval: ${INTERVAL}s)"
+    while true; do
+        sleep "$INTERVAL"
+        if [ ! -x "$ACME_BIN" ]; then
+            log_msg "acme.sh not found at $ACME_BIN, skipping renewal"
+            continue
+        fi
+        # Source CF credentials if available
+        if [ -f "$ACME_CONF" ]; then
+            . "$ACME_CONF"
+            export CF_Token CF_Email CF_Key 2>/dev/null
+        fi
+        log_msg "Running certificate renewal check..."
+        output=$("$ACME_BIN" --renew-all --home /etc/acme.sh 2>&1)
+        rc=$?
+        if [ $rc -eq 0 ]; then
+            log_msg "Renewal check complete: $output"
+            # Reload nginx if any certs were renewed
+            if echo "$output" | grep -q "Cert success"; then
+                nginx -s reload 2>/dev/null && log_msg "Nginx reloaded after cert renewal"
+                save_certs_to_source
+            fi
+        else
+            log_msg "Renewal check returned rc=$rc: $output"
+        fi
+    done
+}
+
+case "$1" in
+    start)
+        if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+            log_msg "Already running (PID $(cat "$PIDFILE"))"
+            exit 0
+        fi
+        if [ ! -x "$ACME_BIN" ]; then
+            log_msg "acme.sh not installed, not starting renewal daemon"
+            exit 0
+        fi
+        renewal_loop &
+        echo $! > "$PIDFILE"
+        log_msg "Started (PID $!)"
+        ;;
+    stop)
+        if [ -f "$PIDFILE" ]; then
+            pid=$(cat "$PIDFILE")
+            if kill -0 "$pid" 2>/dev/null; then
+                kill "$pid" 2>/dev/null
+                log_msg "Stopped (PID $pid)"
+            fi
+            rm -f "$PIDFILE"
+        else
+            log_msg "Not running"
+        fi
+        ;;
+    status)
+        if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+            echo "acme-renew is running (PID $(cat "$PIDFILE"))"
+        else
+            echo "acme-renew is not running"
+            exit 1
+        fi
+        ;;
+    restart)
+        "$0" stop
+        sleep 1
+        "$0" start
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|status|restart}"
+        exit 1
+        ;;
+esac

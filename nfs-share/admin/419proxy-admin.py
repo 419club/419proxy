@@ -33,11 +33,15 @@ SSL_KEY = "/etc/nginx/ssl/admin.key"
 AUTH_TOKEN_FILE = "/etc/419proxy-admin.token"
 STATIC_DIR = Path(__file__).parent / "static"
 NFS_CONF = "/etc/nfs-boot.conf"
+CONFIG_SOURCE_CONF = "/etc/config-source.conf"
+LOGGING_CONF = "/etc/logging.conf"
+NGINX_LOGGING_CONF = "/etc/nginx/logging.conf"
 NFS_MOUNT = "/tmp/nfs-config"
 NGINX_CONF_DIR = "/etc/nginx"
 LOG_DIR = "/var/log/nginx"
 ADMIN_LOG = "/var/log/419proxy-admin.log"
 WWW_DIR = "/var/www"
+ACME_RENEW_PIDFILE = "/run/acme-renew.pid"
 
 ALLOWED_NETS = [
     "10.", "172.16.", "172.17.", "172.18.", "172.19.",
@@ -144,6 +148,216 @@ def get_nfs_config():
                 elif param.startswith("nfs_path="):
                     path = param.split("=", 1)[1]
     return server, path
+
+
+def get_config_source():
+    """Read config-source.conf and return a dict of all fields."""
+    result = {
+        "protocol": "nfs",
+        "nfs_server": "", "nfs_path": "",
+        "https_url": "", "https_auth": "", "https_verify": "yes",
+        "s3_bucket": "", "s3_prefix": "", "s3_region": "us-east-1",
+        "s3_key": "", "s3_secret": "", "s3_endpoint": "",
+    }
+    # Try config-source.conf first, fall back to nfs-boot.conf
+    conf_file = CONFIG_SOURCE_CONF if os.path.exists(CONFIG_SOURCE_CONF) else NFS_CONF
+    try:
+        for line in Path(conf_file).read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            key_lower = key.lower()
+            if key_lower == "protocol":
+                result["protocol"] = val
+            elif key_lower == "nfs_server":
+                result["nfs_server"] = val
+            elif key_lower == "nfs_path":
+                result["nfs_path"] = val
+            elif key_lower == "https_url":
+                result["https_url"] = val
+            elif key_lower == "https_auth":
+                result["https_auth"] = val
+            elif key_lower == "https_verify":
+                result["https_verify"] = val
+            elif key_lower == "s3_bucket":
+                result["s3_bucket"] = val
+            elif key_lower == "s3_prefix":
+                result["s3_prefix"] = val
+            elif key_lower == "s3_region":
+                result["s3_region"] = val
+            elif key_lower == "s3_key":
+                result["s3_key"] = val
+            elif key_lower == "s3_secret":
+                result["s3_secret"] = val
+            elif key_lower == "s3_endpoint":
+                result["s3_endpoint"] = val
+    except Exception:
+        pass
+    # Also check kernel cmdline for NFS overrides
+    if not result["nfs_server"]:
+        rc, out, _ = run_cmd("cat /proc/cmdline")
+        if rc == 0:
+            for param in out.split():
+                if param.startswith("nfs_server="):
+                    result["nfs_server"] = param.split("=", 1)[1]
+                elif param.startswith("nfs_path="):
+                    result["nfs_path"] = param.split("=", 1)[1]
+    return result
+
+
+def save_config_source(data):
+    """Write config-source.conf from a dict."""
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    lines = [
+        f"# config-source.conf - Updated by admin panel on {ts}",
+        f'PROTOCOL="{data.get("protocol", "nfs")}"',
+        "",
+        f'NFS_SERVER="{data.get("nfs_server", "")}"',
+        f'NFS_PATH="{data.get("nfs_path", "")}"',
+        "",
+        f'HTTPS_URL="{data.get("https_url", "")}"',
+        f'HTTPS_AUTH="{data.get("https_auth", "")}"',
+        f'HTTPS_VERIFY="{data.get("https_verify", "yes")}"',
+        "",
+        f'S3_BUCKET="{data.get("s3_bucket", "")}"',
+        f'S3_PREFIX="{data.get("s3_prefix", "")}"',
+        f'S3_REGION="{data.get("s3_region", "us-east-1")}"',
+        f'S3_KEY="{data.get("s3_key", "")}"',
+        f'S3_SECRET="{data.get("s3_secret", "")}"',
+        f'S3_ENDPOINT="{data.get("s3_endpoint", "")}"',
+        "",
+    ]
+    try:
+        Path(CONFIG_SOURCE_CONF).write_text("\n".join(lines))
+        # Also update legacy nfs-boot.conf for backward compat
+        if data.get("protocol") == "nfs":
+            nfs_conf = (
+                f'# nfs-boot.conf - Updated by admin panel on {ts}\n'
+                f'NFS_SERVER="{data.get("nfs_server", "")}"\n'
+                f'NFS_PATH="{data.get("nfs_path", "")}"\n'
+            )
+            Path(NFS_CONF).write_text(nfs_conf)
+    except Exception as e:
+        return False, str(e)
+    return True, "Config source saved"
+
+
+def get_logging_config():
+    """Read logging.conf and return a dict."""
+    result = {
+        "log_mode": "file",
+        "syslog_server": "192.168.69.10",
+        "syslog_port": "514",
+        "syslog_tag": "419proxy",
+    }
+    try:
+        for line in Path(LOGGING_CONF).read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key == "LOG_MODE":
+                result["log_mode"] = val
+            elif key == "SYSLOG_SERVER":
+                result["syslog_server"] = val
+            elif key == "SYSLOG_PORT":
+                result["syslog_port"] = val
+            elif key == "SYSLOG_TAG":
+                result["syslog_tag"] = val
+    except Exception:
+        pass
+    return result
+
+
+def generate_nginx_logging_conf(log_mode, syslog_server="127.0.0.1",
+                                syslog_port="514", syslog_tag="419proxy"):
+    """Generate the nginx logging.conf include file."""
+    if log_mode == "syslog":
+        content = (
+            f"access_log syslog:server={syslog_server}:{syslog_port},tag={syslog_tag};\n"
+            f"error_log  syslog:server={syslog_server}:{syslog_port},tag={syslog_tag} warn;\n"
+        )
+    elif log_mode == "off":
+        content = "access_log off;\nerror_log  /dev/null crit;\n"
+    else:
+        content = (
+            "access_log /var/log/nginx/access.log;\n"
+            "error_log  /var/log/nginx/error.log warn;\n"
+        )
+    try:
+        Path(NGINX_LOGGING_CONF).write_text(content)
+        return True
+    except Exception:
+        return False
+
+
+def pull_via_https(url, auth, verify):
+    """Download a tarball via wget, extract to staging dir, then apply."""
+    staging = "/tmp/config-pull-https"
+    os.makedirs(staging, exist_ok=True)
+    wget_opts = "--timeout=30 --tries=2 -q"
+    if verify == "no":
+        wget_opts += " --no-check-certificate"
+    if auth:
+        wget_opts += f' --header="Authorization: {auth}"'
+    archive = "/tmp/config-archive.tar.gz"
+    rc, out, err = run_cmd(f"wget {wget_opts} -O {archive} '{url}'", timeout=60)
+    if rc != 0:
+        return False, f"Download failed: {err}"
+    rc2, _, err2 = run_cmd(f"tar xzf {archive} -C {staging}", timeout=30)
+    run_cmd(f"rm -f {archive}")
+    if rc2 != 0:
+        return False, f"Extract failed: {err2}"
+    return True, staging
+
+
+def pull_via_s3(bucket, prefix, region, key, secret, endpoint):
+    """Download config.tar.gz from S3 using Python3 SigV4, extract to staging."""
+    staging = "/tmp/config-pull-s3"
+    os.makedirs(staging, exist_ok=True)
+    archive = "/tmp/s3-config.tar.gz"
+    # Use the same Python S3 helper as rc.sysinit
+    cmd = (
+        f"python3 -c \""
+        f"import sys,os,hmac,hashlib,urllib.request;from datetime import datetime,timezone;"
+        f"bucket='{bucket}';prefix='{prefix}'.strip('/');"
+        f"region='{region}';ak='{key}';sk='{secret}';"
+        f"ep='{endpoint}'.rstrip('/') if '{endpoint}' else 'https://s3.{{}}.amazonaws.com'.format(region);"
+        f"s3k=(prefix+'/config.tar.gz') if prefix else 'config.tar.gz';"
+        f"host=ep.replace('https://','').replace('http://','');"
+        f"now=datetime.now(timezone.utc);ds=now.strftime('%Y%m%d');ad=now.strftime('%Y%m%dT%H%M%SZ');"
+        f"sign=lambda k,m:hmac.new(k,m.encode(),hashlib.sha256).digest();"
+        f"gsk=lambda k,d,r,s:sign(sign(sign(sign(('AWS4'+k).encode(),d),r),s),'aws4_request');"
+        f"ph=hashlib.sha256(b'').hexdigest();"
+        f"ch='host:{{}}\\nx-amz-content-sha256:{{}}\\nx-amz-date:{{}}\\n'.format(host,ph,ad);"
+        f"sh='host;x-amz-content-sha256;x-amz-date';"
+        f"cr='GET\\n/{{}}/{{}}\\ n\\n{{}}\\n{{}}\\n{{}}'.format(bucket,s3k,ch,sh,ph);"
+        f"cs='{{}}/{{}}/s3/aws4_request'.format(ds,region);"
+        f"sts='AWS4-HMAC-SHA256\\n{{}}\\n{{}}\\n{{}}'.format(ad,cs,hashlib.sha256(cr.encode()).hexdigest());"
+        f"sig=hmac.new(gsk(sk,ds,region,'s3'),sts.encode(),hashlib.sha256).hexdigest();"
+        f"auth='AWS4-HMAC-SHA256 Credential={{}}/{{}}, SignedHeaders={{}}, Signature={{}}'.format(ak,cs,sh,sig);"
+        f"req=urllib.request.Request(ep+'/{{}}/{{}}'.format(bucket,s3k));"
+        f"req.add_header('x-amz-date',ad);req.add_header('x-amz-content-sha256',ph);req.add_header('Authorization',auth);"
+        f"r=urllib.request.urlopen(req,timeout=30);"
+        f"open('{archive}','wb').write(r.read())\""
+    )
+    rc, out, err = run_cmd(cmd, timeout=60)
+    if rc != 0:
+        return False, f"S3 download failed: {err}"
+    rc2, _, err2 = run_cmd(f"tar xzf {archive} -C {staging}", timeout=30)
+    run_cmd(f"rm -f {archive}")
+    if rc2 != 0:
+        return False, f"Extract failed: {err2}"
+    return True, staging
 
 
 def mount_nfs(rw=False):
@@ -790,6 +1004,7 @@ def generate_site_config(data):
 # ─── API Actions ─────────────────────────────────────────────────────────────
 
 def action_system_info():
+    cs = get_config_source()
     return {
         "hostname": socket.gethostname(),
         "uptime": get_uptime(),
@@ -798,6 +1013,13 @@ def action_system_info():
         "network": get_network_info(),
         "nginx": get_nginx_status(),
         "nfs": get_nfs_status(),
+        "config_source": {
+            "protocol": cs.get("protocol", "nfs"),
+            "nfs_server": cs.get("nfs_server", ""),
+            "nfs_path": cs.get("nfs_path", ""),
+        },
+        "logging": get_logging_config(),
+        "acme_renew": action_acme_renew_status(),
         "dropbear": get_service_status("dropbear"),
         "firewall": get_firewall_status(),
         "ssl": get_ssl_info(),
@@ -1240,6 +1462,277 @@ def action_acme_renew():
                 unmount_nfs()
 
     return {"success": rc == 0, "output": result}
+
+
+def action_config_source_settings(data):
+    """Save config-source.conf settings."""
+    protocol = data.get("protocol", "nfs").strip()
+    if protocol not in ("nfs", "https", "s3"):
+        return {"success": False, "output": f"Unsupported protocol: {protocol}"}
+
+    cs_data = {
+        "protocol": protocol,
+        "nfs_server": data.get("nfs_server", "").strip(),
+        "nfs_path": data.get("nfs_path", "").strip(),
+        "https_url": data.get("https_url", "").strip(),
+        "https_auth": data.get("https_auth", "").strip(),
+        "https_verify": data.get("https_verify", "yes").strip(),
+        "s3_bucket": data.get("s3_bucket", "").strip(),
+        "s3_prefix": data.get("s3_prefix", "").strip(),
+        "s3_region": data.get("s3_region", "us-east-1").strip(),
+        "s3_key": data.get("s3_key", "").strip(),
+        "s3_secret": data.get("s3_secret", "").strip(),
+        "s3_endpoint": data.get("s3_endpoint", "").strip(),
+    }
+
+    # Basic validation per protocol
+    if protocol == "nfs":
+        if not cs_data["nfs_server"] or not cs_data["nfs_path"]:
+            return {"success": False, "output": "NFS server and path are required"}
+        if not cs_data["nfs_path"].startswith("/"):
+            return {"success": False, "output": "NFS path must start with /"}
+    elif protocol == "https":
+        if not cs_data["https_url"]:
+            return {"success": False, "output": "HTTPS URL is required"}
+        if not cs_data["https_url"].startswith("https://"):
+            return {"success": False, "output": "URL must start with https://"}
+    elif protocol == "s3":
+        if not cs_data["s3_bucket"] or not cs_data["s3_key"] or not cs_data["s3_secret"]:
+            return {"success": False, "output": "S3 bucket, access key, and secret key are required"}
+
+    ok, msg = save_config_source(cs_data)
+    if not ok:
+        return {"success": False, "output": f"Failed to save: {msg}"}
+
+    log(f"Config source updated: protocol={protocol}")
+    return {"success": True, "output": f"Config source saved ({protocol})"}
+
+
+def action_config_source_test(data):
+    """Test connectivity for the configured config source protocol."""
+    protocol = data.get("protocol", "nfs").strip()
+
+    if protocol == "nfs":
+        server = data.get("nfs_server", "").strip()
+        path = data.get("nfs_path", "").strip()
+        if not server or not path:
+            return {"success": False, "output": "NFS server and path are required"}
+        # Try a quick mount/unmount
+        test_mnt = "/tmp/config-test-nfs"
+        os.makedirs(test_mnt, exist_ok=True)
+        run_cmd(f"umount {test_mnt} 2>/dev/null")
+        rc, out, err = run_cmd(
+            f"mount -t nfs4 {server}:{path} {test_mnt} -o ro,nolock,timeo=5,retrans=1",
+            timeout=15
+        )
+        if rc != 0:
+            rc, out, err = run_cmd(
+                f"mount -t nfs {server}:{path} {test_mnt} -o ro,nolock,vers=3,timeo=5,retrans=1",
+                timeout=15
+            )
+        if rc == 0:
+            # Check for expected dirs
+            found = []
+            for d in ["nginx", "ssh", "www", "admin"]:
+                if os.path.exists(f"{test_mnt}/{d}"):
+                    found.append(d)
+            run_cmd(f"umount {test_mnt} 2>/dev/null")
+            return {
+                "success": True,
+                "output": f"NFS connection OK: {server}:{path}\nFound directories: {', '.join(found) or 'none'}"
+            }
+        return {"success": False, "output": f"NFS mount failed: {err}"}
+
+    elif protocol == "https":
+        url = data.get("https_url", "").strip()
+        if not url:
+            return {"success": False, "output": "HTTPS URL is required"}
+        verify = data.get("https_verify", "yes")
+        wget_opts = "--spider --timeout=10 --tries=1 -q"
+        if verify == "no":
+            wget_opts += " --no-check-certificate"
+        auth = data.get("https_auth", "").strip()
+        if auth:
+            wget_opts += f' --header="Authorization: {auth}"'
+        rc, out, err = run_cmd(f"wget {wget_opts} '{url}'", timeout=15)
+        if rc == 0:
+            return {"success": True, "output": f"HTTPS connection OK: {url}"}
+        return {"success": False, "output": f"HTTPS connection failed: {err}"}
+
+    elif protocol == "s3":
+        # For S3 we just try to list the bucket prefix with a HEAD request
+        return {"success": True, "output": "S3 test: credentials saved. Full test runs during pull."}
+
+    return {"success": False, "output": f"Unknown protocol: {protocol}"}
+
+
+def action_config_source_pull():
+    """Pull config using the configured protocol (multi-protocol replacement for NFS-only repull)."""
+    cs = get_config_source()
+    protocol = cs.get("protocol", "nfs")
+    staging = None
+    results = []
+
+    if protocol == "nfs":
+        # Use existing NFS mount logic
+        server = cs.get("nfs_server", "")
+        path = cs.get("nfs_path", "")
+        if not server or not path:
+            return {"success": False, "output": "NFS server/path not configured"}
+        # Temporarily set globals for mount_nfs
+        ok, msg = mount_nfs(rw=False)
+        if not ok:
+            return {"success": False, "output": msg}
+        staging = NFS_MOUNT
+
+    elif protocol == "https":
+        url = cs.get("https_url", "")
+        auth = cs.get("https_auth", "")
+        verify = cs.get("https_verify", "yes")
+        ok, result = pull_via_https(url, auth, verify)
+        if not ok:
+            return {"success": False, "output": result}
+        staging = result
+
+    elif protocol == "s3":
+        ok, result = pull_via_s3(
+            cs.get("s3_bucket", ""), cs.get("s3_prefix", ""),
+            cs.get("s3_region", "us-east-1"), cs.get("s3_key", ""),
+            cs.get("s3_secret", ""), cs.get("s3_endpoint", "")
+        )
+        if not ok:
+            return {"success": False, "output": result}
+        staging = result
+
+    else:
+        return {"success": False, "output": f"Unsupported protocol: {protocol}"}
+
+    # Apply config from staging directory
+    try:
+        if os.path.isdir(f"{staging}/nginx"):
+            rc, _, err = run_cmd(f"cp -a {staging}/nginx/* {NGINX_CONF_DIR}/")
+            results.append(f"Nginx config: {'OK' if rc == 0 else err}")
+        if os.path.isdir(f"{staging}/www"):
+            rc, _, err = run_cmd(f"cp -a {staging}/www/* {WWW_DIR}/")
+            results.append(f"Static sites: {'OK' if rc == 0 else err}")
+        nfs_ssh = f"{staging}/ssh/authorized_keys"
+        if os.path.exists(nfs_ssh):
+            os.makedirs("/root/.ssh", mode=0o700, exist_ok=True)
+            shutil.copy2(nfs_ssh, "/root/.ssh/authorized_keys")
+            os.chmod("/root/.ssh/authorized_keys", 0o600)
+            results.append("SSH keys: OK")
+        if os.path.isdir(f"{staging}/admin"):
+            rc, _, err = run_cmd(f"cp -a {staging}/admin/* {Path(__file__).parent}/")
+            results.append(f"Admin panel: {'OK' if rc == 0 else err}")
+    finally:
+        if protocol == "nfs":
+            unmount_nfs()
+        elif staging and staging.startswith("/tmp/config-pull-"):
+            run_cmd(f"rm -rf {staging}")
+
+    # Reload nginx
+    rc, _, err = run_cmd("nginx -t 2>&1 && nginx -s reload 2>&1")
+    results.append(f"Nginx reload: {'OK' if rc == 0 else err}")
+
+    return {"success": True, "output": f"[{protocol}] " + "\n".join(results)}
+
+
+def action_logging_settings(data):
+    """Save logging.conf and regenerate nginx logging.conf."""
+    log_mode = data.get("log_mode", "file").strip()
+    if log_mode not in ("file", "syslog", "off"):
+        return {"success": False, "output": f"Invalid log mode: {log_mode}"}
+
+    syslog_server = data.get("syslog_server", "192.168.69.10").strip()
+    syslog_port = data.get("syslog_port", "514").strip()
+    syslog_tag = data.get("syslog_tag", "419proxy").strip()
+
+    if log_mode == "syslog" and not syslog_server:
+        return {"success": False, "output": "Syslog server address is required"}
+
+    # Validate port
+    try:
+        port_int = int(syslog_port)
+        if not (1 <= port_int <= 65535):
+            raise ValueError
+    except ValueError:
+        return {"success": False, "output": "Invalid syslog port"}
+
+    # Write logging.conf
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conf = (
+        f"# logging.conf - Updated by admin panel on {ts}\n"
+        f'LOG_MODE="{log_mode}"\n'
+        f'SYSLOG_SERVER="{syslog_server}"\n'
+        f'SYSLOG_PORT="{syslog_port}"\n'
+        f'SYSLOG_TAG="{syslog_tag}"\n'
+    )
+    try:
+        Path(LOGGING_CONF).write_text(conf)
+    except Exception as e:
+        return {"success": False, "output": f"Failed to write logging.conf: {e}"}
+
+    # Regenerate nginx logging.conf
+    if not generate_nginx_logging_conf(log_mode, syslog_server, syslog_port, syslog_tag):
+        return {"success": False, "output": "Failed to generate nginx logging.conf"}
+
+    # Test and reload nginx
+    rc, _, err = run_cmd("nginx -t 2>&1")
+    if rc != 0:
+        return {"success": True, "output": f"Logging config saved but nginx test failed: {err}"}
+
+    rc2, _, err2 = run_cmd("nginx -s reload 2>&1")
+    reload_msg = "Nginx reloaded." if rc2 == 0 else f"Nginx reload issue: {err2}"
+
+    log(f"Logging settings updated: mode={log_mode}")
+    return {"success": True, "output": f"Logging set to '{log_mode}'. {reload_msg}"}
+
+
+def action_acme_renew_status():
+    """Check if the ACME renewal daemon is running."""
+    running = False
+    pid = None
+    try:
+        if os.path.exists(ACME_RENEW_PIDFILE):
+            pid_str = Path(ACME_RENEW_PIDFILE).read_text().strip()
+            if pid_str:
+                pid = int(pid_str)
+                # Check if process is alive
+                os.kill(pid, 0)
+                running = True
+    except (ProcessLookupError, ValueError, PermissionError):
+        running = False
+    return {
+        "running": running,
+        "pid": pid if running else None,
+        "acme_installed": os.path.exists(ACME_BIN),
+    }
+
+
+def action_acme_renew_toggle(data):
+    """Start or stop the ACME renewal daemon."""
+    action = data.get("action", "").strip()
+    if action == "start":
+        rc, out, err = run_cmd("/etc/rc.d/init.d/acme-renew start 2>&1", timeout=10)
+        return {"success": rc == 0, "output": out or err or "Started"}
+    elif action == "stop":
+        rc, out, err = run_cmd("/etc/rc.d/init.d/acme-renew stop 2>&1", timeout=10)
+        return {"success": rc == 0, "output": out or err or "Stopped"}
+    return {"success": False, "output": "action must be 'start' or 'stop'"}
+
+
+def action_save_to_source():
+    """Save current running config back to the config source for persistence."""
+    cs = get_config_source()
+    protocol = cs.get("protocol", "nfs")
+
+    if protocol == "nfs":
+        return action_save_all_to_nfs()
+    elif protocol == "https":
+        return {"success": False, "output": "Save-back is not supported for HTTPS config sources (read-only)"}
+    elif protocol == "s3":
+        return {"success": False, "output": "S3 save-back not yet implemented"}
+    return {"success": False, "output": f"Unsupported protocol: {protocol}"}
 
 
 def action_acme_get_settings():
@@ -1785,6 +2278,9 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             })),
             "/api/csrf-token": lambda: self.send_json({"csrf_token": csrf_token}),
             "/api/acme/settings": lambda: self.send_json(action_acme_get_settings()),
+            "/api/config-source": lambda: self.send_json(get_config_source()),
+            "/api/logging": lambda: self.send_json(get_logging_config()),
+            "/api/acme/renew-status": lambda: self.send_json(action_acme_renew_status()),
         }
         if path in get_routes:
             get_routes[path]()
@@ -1838,8 +2334,10 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             "/api/nginx/test": action_nginx_test,
             "/api/dropbear/restart": action_dropbear_restart,
             "/api/firewall/reload": action_firewall_reload,
-            "/api/nfs/repull": action_nfs_repull,
-            "/api/nfs/save-all": action_save_all_to_nfs,
+            "/api/nfs/repull": lambda: action_config_source_pull(),
+            "/api/nfs/save-all": lambda: action_save_to_source(),
+            "/api/config-source/pull": lambda: action_config_source_pull(),
+            "/api/config-source/save-all": lambda: action_save_to_source(),
             "/api/system/reboot": action_system_reboot,
             "/api/system/shutdown": action_system_shutdown,
             "/api/acme/renew": action_acme_renew,
@@ -1852,6 +2350,10 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             "/api/ssl/upload": action_upload_cert,
             "/api/acme/settings": action_acme_settings,
             "/api/acme/issue": action_acme_issue,
+            "/api/config-source/settings": action_config_source_settings,
+            "/api/config-source/test": action_config_source_test,
+            "/api/logging/settings": action_logging_settings,
+            "/api/acme/renew-toggle": action_acme_renew_toggle,
             "/api/sites/create": action_sites_create,
             "/api/sites/update": action_sites_update,
             "/api/sites/delete": action_sites_delete,

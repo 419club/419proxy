@@ -57,25 +57,45 @@ echo "[*] Parsing kernel command line..."
 NFS_SERVER=""
 NFS_PATH=""
 IP_CONFIG=""
+PROTOCOL=""
 
 for param in $(cat /proc/cmdline); do
     case "$param" in
         nfs_server=*) NFS_SERVER="${param#nfs_server=}" ;;
         nfs_path=*)   NFS_PATH="${param#nfs_path=}" ;;
         ip=*)         IP_CONFIG="${param#ip=}" ;;
+        config_proto=*) PROTOCOL="${param#config_proto=}" ;;
     esac
 done
 
-# Fall back to config file if kernel cmdline didn't have NFS params
-if [ -z "$NFS_SERVER" ] && [ -f /etc/nfs-boot.conf ]; then
+# ─── Load config source definition ───
+# Priority: kernel cmdline > config-source.conf > nfs-boot.conf (legacy)
+CMDLINE_PROTOCOL="$PROTOCOL"
+if [ -f /etc/config-source.conf ]; then
+    . /etc/config-source.conf
+    # Kernel cmdline config_proto= overrides file
+    [ -n "$CMDLINE_PROTOCOL" ] && PROTOCOL="$CMDLINE_PROTOCOL"
+elif [ -f /etc/nfs-boot.conf ]; then
     . /etc/nfs-boot.conf
-    NFS_SERVER="${NFS_SERVER:-}"
-    NFS_PATH="${NFS_PATH:-}"
+    [ -n "$CMDLINE_PROTOCOL" ] && PROTOCOL="$CMDLINE_PROTOCOL"
 fi
 
-echo "    NFS Server: ${NFS_SERVER:-<not set>}"
-echo "    NFS Path:   ${NFS_PATH:-<not set>}"
+# Kernel cmdline NFS params override config file values
+# (backward compat: if nfs_server= was passed on cmdline, use it)
+if [ -n "$NFS_SERVER" ]; then
+    PROTOCOL="nfs"
+fi
+
+PROTOCOL="${PROTOCOL:-nfs}"
+
+echo "    Protocol:   ${PROTOCOL}"
 echo "    IP Config:  ${IP_CONFIG:-dhcp}"
+case "$PROTOCOL" in
+    nfs)   echo "    NFS Server: ${NFS_SERVER:-<not set>}"
+           echo "    NFS Path:   ${NFS_PATH:-<not set>}" ;;
+    https) echo "    HTTPS URL:  ${HTTPS_URL:-<not set>}" ;;
+    s3)    echo "    S3 Bucket:  ${S3_BUCKET:-<not set>}/${S3_PREFIX:-}" ;;
+esac
 
 # ─── Configure networking ───
 echo "[*] Configuring network..."
@@ -137,82 +157,246 @@ else
     echo "    Assigned IP: ${ASSIGNED_IP:-<none>}"
 fi
 
-# ─── Mount NFS share and pull configuration ───
-NFS_MOUNTED=false
+# ─── Pull configuration from config source ───
+CONFIG_PULLED=false
+CONFIG_DIR_TMP="/tmp/config-pull"
+mkdir -p "$CONFIG_DIR_TMP"
 
-if [ -n "$NFS_SERVER" ] && [ -n "$NFS_PATH" ]; then
+pull_via_nfs() {
+    if [ -z "$NFS_SERVER" ] || [ -z "$NFS_PATH" ]; then
+        echo "[!] NFS server/path not configured"
+        return 1
+    fi
     echo "[*] Mounting NFS configuration share..."
     mkdir -p /mnt/nfs-config
-
-    # Try NFSv4 first, fall back to NFSv3
     if mount -t nfs4 "${NFS_SERVER}:${NFS_PATH}" /mnt/nfs-config -o ro,nolock,timeo=10,retrans=2 2>/dev/null; then
-        NFS_MOUNTED=true
         echo "    NFS mounted (v4): ${NFS_SERVER}:${NFS_PATH}"
     elif mount -t nfs "${NFS_SERVER}:${NFS_PATH}" /mnt/nfs-config -o ro,nolock,vers=3,timeo=10,retrans=2 2>/dev/null; then
-        NFS_MOUNTED=true
         echo "    NFS mounted (v3): ${NFS_SERVER}:${NFS_PATH}"
     else
         echo "[!] WARNING: Failed to mount NFS share!"
-        echo "    Will use built-in fallback configuration."
+        return 1
+    fi
+    # Copy NFS contents to the staging directory
+    cp -a /mnt/nfs-config/* "$CONFIG_DIR_TMP/" 2>/dev/null
+    umount /mnt/nfs-config 2>/dev/null || true
+    echo "    NFS share unmounted (config staged to RAM)"
+    return 0
+}
+
+pull_via_https() {
+    if [ -z "$HTTPS_URL" ]; then
+        echo "[!] HTTPS URL not configured"
+        return 1
+    fi
+    echo "[*] Downloading config archive via HTTPS..."
+    local wget_opts="--timeout=30 --tries=2 -q"
+    if [ "$HTTPS_VERIFY" = "no" ]; then
+        wget_opts="$wget_opts --no-check-certificate"
+    fi
+    if [ -n "$HTTPS_AUTH" ]; then
+        wget_opts="$wget_opts --header=\"Authorization: $HTTPS_AUTH\""
+    fi
+    local archive="/tmp/config-archive.tar.gz"
+    if eval wget $wget_opts -O "$archive" "'$HTTPS_URL'" 2>/dev/null; then
+        echo "    Archive downloaded, extracting..."
+        tar xzf "$archive" -C "$CONFIG_DIR_TMP" 2>/dev/null
+        rm -f "$archive"
+        echo "    HTTPS config extracted"
+        return 0
+    else
+        echo "[!] WARNING: Failed to download config archive!"
+        return 1
+    fi
+}
+
+pull_via_s3() {
+    if [ -z "$S3_BUCKET" ] || [ -z "$S3_KEY" ] || [ -z "$S3_SECRET" ]; then
+        echo "[!] S3 credentials not configured"
+        return 1
+    fi
+    echo "[*] Downloading config from S3..."
+    # Use Python3 helper for S3 SigV4 signing (stdlib only: hmac, hashlib, urllib)
+    python3 -c "
+import sys, os, hmac, hashlib, urllib.request, urllib.error
+from datetime import datetime, timezone
+
+bucket = '${S3_BUCKET}'
+prefix = '${S3_PREFIX}'.strip('/')
+region = '${S3_REGION:-us-east-1}'
+access_key = '${S3_KEY}'
+secret_key = '${S3_SECRET}'
+endpoint = '${S3_ENDPOINT}'.rstrip('/')
+out_dir = '${CONFIG_DIR_TMP}'
+
+if not endpoint:
+    endpoint = 'https://s3.{}.amazonaws.com'.format(region)
+
+# Download the config archive (expects config.tar.gz at the prefix)
+s3_key = '{}/config.tar.gz'.format(prefix) if prefix else 'config.tar.gz'
+host = endpoint.replace('https://','').replace('http://','')
+now = datetime.now(timezone.utc)
+datestamp = now.strftime('%Y%m%d')
+amz_date = now.strftime('%Y%m%dT%H%M%SZ')
+
+# SigV4 signing
+def sign(key, msg):
+    return hmac.new(key, msg.encode('utf-8'), hashlib.sha256).digest()
+
+def get_signature_key(key, date_stamp, region_name, service_name):
+    k = sign(('AWS4' + key).encode('utf-8'), date_stamp)
+    k = sign(k, region_name)
+    k = sign(k, service_name)
+    return sign(k, 'aws4_request')
+
+method = 'GET'
+canonical_uri = '/{}/{}'.format(bucket, s3_key)
+canonical_querystring = ''
+payload_hash = hashlib.sha256(b'').hexdigest()
+canonical_headers = 'host:{}\nx-amz-content-sha256:{}\nx-amz-date:{}\n'.format(host, payload_hash, amz_date)
+signed_headers = 'host;x-amz-content-sha256;x-amz-date'
+canonical_request = '{}\n{}\n{}\n{}\n{}\n{}'.format(method, canonical_uri, canonical_querystring, canonical_headers, signed_headers, payload_hash)
+algorithm = 'AWS4-HMAC-SHA256'
+credential_scope = '{}/{}/s3/aws4_request'.format(datestamp, region)
+string_to_sign = '{}\n{}\n{}\n{}'.format(algorithm, amz_date, credential_scope, hashlib.sha256(canonical_request.encode('utf-8')).hexdigest())
+signing_key = get_signature_key(secret_key, datestamp, region, 's3')
+signature = hmac.new(signing_key, string_to_sign.encode('utf-8'), hashlib.sha256).hexdigest()
+authorization = '{} Credential={}/{}, SignedHeaders={}, Signature={}'.format(algorithm, access_key, credential_scope, signed_headers, signature)
+
+url = '{}{}'.format(endpoint, canonical_uri)
+req = urllib.request.Request(url)
+req.add_header('x-amz-date', amz_date)
+req.add_header('x-amz-content-sha256', payload_hash)
+req.add_header('Authorization', authorization)
+
+try:
+    resp = urllib.request.urlopen(req, timeout=30)
+    archive = '/tmp/s3-config.tar.gz'
+    with open(archive, 'wb') as f:
+        f.write(resp.read())
+    import tarfile
+    with tarfile.open(archive) as tf:
+        tf.extractall(out_dir)
+    os.remove(archive)
+    print('S3 config downloaded and extracted')
+except Exception as e:
+    print('S3 download failed: {}'.format(e), file=sys.stderr)
+    sys.exit(1)
+" 2>&1
+    local rc=$?
+    if [ $rc -eq 0 ]; then
+        echo "    S3 config extracted"
+        return 0
+    else
+        echo "[!] WARNING: Failed to download config from S3!"
+        return 1
+    fi
+}
+
+# Dispatch based on protocol
+case "$PROTOCOL" in
+    nfs)   pull_via_nfs   && CONFIG_PULLED=true ;;
+    https) pull_via_https && CONFIG_PULLED=true ;;
+    s3)    pull_via_s3    && CONFIG_PULLED=true ;;
+    *)     echo "[!] Unknown config protocol: $PROTOCOL" ;;
+esac
+
+if $CONFIG_PULLED; then
+    # ─── Copy nginx configuration ───
+    if [ -d "$CONFIG_DIR_TMP/nginx" ]; then
+        echo "    Copying nginx configuration..."
+        cp -a /etc/nginx /etc/nginx.default 2>/dev/null || true
+        cp -a "$CONFIG_DIR_TMP/nginx/"* /etc/nginx/
+        echo "    Nginx config updated"
     fi
 
-    if $NFS_MOUNTED; then
-        # ─── Copy nginx configuration ───
-        if [ -d /mnt/nfs-config/nginx ]; then
-            echo "    Copying nginx configuration from NFS..."
-            # Backup default config
-            cp -a /etc/nginx /etc/nginx.default 2>/dev/null || true
-            # Copy NFS config (preserving structure)
-            cp -a /mnt/nfs-config/nginx/* /etc/nginx/
-            echo "    Nginx config updated from NFS"
-        fi
-
-        # ─── Copy SSH authorized_keys ───
-        if [ -f /mnt/nfs-config/ssh/authorized_keys ]; then
-            echo "    Installing SSH authorized_keys from NFS..."
-            mkdir -p /root/.ssh
-            chmod 700 /root/.ssh
-            cp /mnt/nfs-config/ssh/authorized_keys /root/.ssh/
-            chmod 600 /root/.ssh/authorized_keys
-            echo "    SSH keys installed"
-        fi
-
-        # ─── Copy static web content ───
-        if [ -d /mnt/nfs-config/www ]; then
-            echo "    Copying static web content from NFS..."
-            mkdir -p /var/www
-            cp -a /mnt/nfs-config/www/* /var/www/
-            chown -R nginx:nginx /var/www
-            echo "    Static sites installed"
-        fi
-
-        # ─── Update admin panel from NFS ───
-        if [ -d /mnt/nfs-config/admin ]; then
-            echo "    Updating admin panel from NFS..."
-            mkdir -p /opt/419proxy-admin/static
-            cp -a /mnt/nfs-config/admin/* /opt/419proxy-admin/
-            echo "    Admin panel updated"
-        fi
-
-        # ─── Apply network override if present ───
-        if [ -f /mnt/nfs-config/network.conf ]; then
-            echo "    Applying network configuration override..."
-            . /mnt/nfs-config/network.conf
-        fi
-
-        # ─── Apply custom sysctl if present ───
-        if [ -f /mnt/nfs-config/sysctl.conf ]; then
-            echo "    Applying custom sysctl from NFS..."
-            cp /mnt/nfs-config/sysctl.conf /etc/sysctl.d/50-custom.conf
-        fi
-
-        # Unmount NFS (we've copied what we need)
-        umount /mnt/nfs-config 2>/dev/null || true
-        echo "    NFS share unmounted (config copied to RAM)"
+    # ─── Copy SSH authorized_keys ───
+    if [ -f "$CONFIG_DIR_TMP/ssh/authorized_keys" ]; then
+        echo "    Installing SSH authorized_keys..."
+        mkdir -p /root/.ssh
+        chmod 700 /root/.ssh
+        cp "$CONFIG_DIR_TMP/ssh/authorized_keys" /root/.ssh/
+        chmod 600 /root/.ssh/authorized_keys
+        echo "    SSH keys installed"
     fi
+
+    # ─── Copy static web content ───
+    if [ -d "$CONFIG_DIR_TMP/www" ]; then
+        echo "    Copying static web content..."
+        mkdir -p /var/www
+        cp -a "$CONFIG_DIR_TMP/www/"* /var/www/
+        chown -R nginx:nginx /var/www
+        echo "    Static sites installed"
+    fi
+
+    # ─── Update admin panel ───
+    if [ -d "$CONFIG_DIR_TMP/admin" ]; then
+        echo "    Updating admin panel..."
+        mkdir -p /opt/419proxy-admin/static
+        cp -a "$CONFIG_DIR_TMP/admin/"* /opt/419proxy-admin/
+        echo "    Admin panel updated"
+    fi
+
+    # ─── Apply network override if present ───
+    if [ -f "$CONFIG_DIR_TMP/network.conf" ]; then
+        echo "    Applying network configuration override..."
+        . "$CONFIG_DIR_TMP/network.conf"
+    fi
+
+    # ─── Apply custom sysctl if present ───
+    if [ -f "$CONFIG_DIR_TMP/sysctl.conf" ]; then
+        echo "    Applying custom sysctl..."
+        cp "$CONFIG_DIR_TMP/sysctl.conf" /etc/sysctl.d/50-custom.conf
+    fi
+
+    echo "    Config pull complete (staged to RAM)"
 else
-    echo "[*] No NFS server configured - using built-in defaults"
+    echo "[*] No config source available - using built-in defaults"
 fi
+
+# Clean up staging dir
+rm -rf "$CONFIG_DIR_TMP"
+
+# ─── Generate nginx logging.conf from /etc/logging.conf ───
+echo "[*] Generating nginx logging configuration..."
+if [ -f /etc/logging.conf ]; then
+    . /etc/logging.conf
+fi
+LOG_MODE="${LOG_MODE:-file}"
+
+case "$LOG_MODE" in
+    file)
+        cat > /etc/nginx/logging.conf << 'LOGEOF'
+access_log /var/log/nginx/access.log;
+error_log  /var/log/nginx/error.log warn;
+LOGEOF
+        echo "    Logging: file-based"
+        ;;
+    syslog)
+        SYSLOG_SERVER="${SYSLOG_SERVER:-127.0.0.1}"
+        SYSLOG_PORT="${SYSLOG_PORT:-514}"
+        SYSLOG_TAG="${SYSLOG_TAG:-419proxy}"
+        cat > /etc/nginx/logging.conf << LOGEOF
+access_log syslog:server=${SYSLOG_SERVER}:${SYSLOG_PORT},tag=${SYSLOG_TAG};
+error_log  syslog:server=${SYSLOG_SERVER}:${SYSLOG_PORT},tag=${SYSLOG_TAG} warn;
+LOGEOF
+        echo "    Logging: syslog -> ${SYSLOG_SERVER}:${SYSLOG_PORT} (tag=${SYSLOG_TAG})"
+        ;;
+    off)
+        cat > /etc/nginx/logging.conf << 'LOGEOF'
+access_log off;
+error_log  /dev/null crit;
+LOGEOF
+        echo "    Logging: disabled"
+        ;;
+    *)
+        echo "[!] Unknown LOG_MODE '$LOG_MODE', defaulting to file"
+        cat > /etc/nginx/logging.conf << 'LOGEOF'
+access_log /var/log/nginx/access.log;
+error_log  /var/log/nginx/error.log warn;
+LOGEOF
+        ;;
+esac
 
 # ─── Apply sysctl hardening ───
 echo "[*] Applying sysctl kernel hardening..."
@@ -249,7 +433,7 @@ echo "============================================"
 echo ""
 echo "  Hostname:  $(hostname)"
 echo "  IP:        ${ASSIGNED_IP:-unknown}"
-echo "  NFS:       $(if $NFS_MOUNTED; then echo 'config loaded'; else echo 'not configured'; fi)"
+echo "  Source:    ${PROTOCOL} $(if $CONFIG_PULLED; then echo '(config loaded)'; else echo '(not configured)'; fi)"
 echo ""
 echo "  Starting services via runlevel 3..."
 echo ""
